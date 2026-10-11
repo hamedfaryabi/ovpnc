@@ -1,0 +1,65 @@
+# AGENTS.md — rules for AI agents working on ovpnc
+
+## What this project is
+
+`ovpnc` is a tiny Bun/Node tool (ESM, no build step) that:
+
+1. Scans a folder (default `~/ovpn`) recursively for `.ovpn` profiles.
+2. Parses `remote <host> <port>` lines and TCP-pings every server.
+3. Lets the user pick the fastest server (CLI: arrow-key menu, GUI: sorted table).
+4. Rewrites the chosen profile to a single-remote temp config in `/dev/shm`
+   and launches the real `openvpn` binary with saved credentials.
+
+There are **two frontends over one shared library** — keep them in feature parity:
+
+| Layer | File | Role |
+|---|---|---|
+| Library | `src/lib.js` | config load/save, profile scan, remote parsing, config rewrite, TCP ping, temp dirs |
+| CLI | `src/index.js` | `setup`, `list`, `ping`, `connect [--server <host>] [--no-ping]` |
+| GUI | `src/gui.js` | localhost HTTP API + serves `src/gui/index.html`; same abilities as CLI |
+| Assets / desktop | `assets/`, `scripts/install-desktop.sh` | logo (SVG/PNG), `.desktop` entry install |
+
+## Commands
+
+```bash
+bun install                          # install deps (only `prompts`)
+bun src/index.js                     # CLI help
+bun src/index.js list|ping|connect   # CLI actions
+OVPNC_PORT=7877 bun src/gui.js       # GUI (binds 127.0.0.1 only)
+bash scripts/install-desktop.sh      # install desktop entry + icons
+```
+
+Node 18+ works everywhere Bun does (`node src/gui.js`).
+
+## Conventions (must follow)
+
+- **ESM only** (`"type": "module"`); import built-ins as `node:fs` etc.
+- **No new dependencies** unless essential and discussed; stdlib covers everything here.
+- **Single source of truth**: all logic lives in `src/lib.js`. CLI and GUI must only
+  orchestrate. Adding a feature = lib function → CLI command → GUI route + UI.
+- **Secrets**: never log passwords or auth-file contents. Auth files are written
+  to a `/dev/shm` temp dir with mode `0600` and deleted on exit.
+- **Root access**: CLI uses `sudo`; GUI uses `pkexec` (polkit dialog).
+  Never replace this with embedded passwords or policy changes.
+- Errors in the CLI: red `✖` via `fail()`. GUI API: JSON `{error}` with proper status.
+- Config file `~/.config/ovpnc/config.json` is user data — never commit, never print.
+
+## Agent workflow rules
+
+1. **Check `git status` first**; work on small, coherent changes.
+2. **Commit after each logical unit** with a concise imperative message
+   (e.g., `gui: add ping endpoint`, `desktop: fix icon path`).
+3. **Never push, force-push, or amend published history** without the user asking.
+4. **Never run `openvpn`, `sudo`, or `pkexec`** yourself while developing —
+   test with syntax checks and the GUI/CLI dry paths only.
+5. **Smoke-test before committing**: `node --check src/*.js`, start the GUI with
+   `OVPNC_PORT=7878 OVPNC_NO_BROWSER=1 bun src/gui.js`, curl the API, stop it.
+6. Do not touch `node_modules/`, `bun.lock` (unless adding deps), or `~/.config/ovpnc/`.
+
+## Skills
+
+Reusable task recipes live in `.claude/skills/`:
+
+- `ovpnc-development` — day-to-day code changes, conventions, verification steps
+- `ovpnc-gui` — how to add a GUI feature end-to-end (lib → API → UI)
+- `ovpnc-desktop` — logo, desktop entry, install and release checklist

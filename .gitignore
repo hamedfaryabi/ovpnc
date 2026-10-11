@@ -1,0 +1,19 @@
+# dependencies
+node_modules/
+
+# build / temp artifacts
+dist/
+*.log
+*.tmp
+/tmp/
+
+# editor & OS noise
+.DS_Store
+Thumbs.db
+*.swp
+.idea/
+.vscode/
+
+# local env / secrets (never commit VPN credentials)
+.env
+*.ovpn

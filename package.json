@@ -1,0 +1,21 @@
+{
+  "name": "ovpnc",
+  "version": "1.1.0",
+  "description": "Fetch a dynamic OpenVPN config, pick the fastest server, and connect. CLI + GUI.",
+  "type": "module",
+  "bin": {
+    "ovpnc": "src/index.js"
+  },
+  "scripts": {
+    "start": "bun src/index.js",
+    "gui": "bun src/gui.js",
+    "install-desktop": "bash scripts/install-desktop.sh"
+  },
+  "dependencies": {
+    "prompts": "^2.4.2"
+  },
+  "engines": {
+    "node": ">=18",
+    "bun": ">=1.0"
+  }
+}

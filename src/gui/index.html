@@ -1,0 +1,293 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ovpnc — OpenVPN launcher</title>
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<style>
+  :root {
+    --bg: #0b1220; --panel: #131c2e; --panel2: #18243a; --line: #24344f;
+    --text: #dbe4f0; --muted: #8296b3; --teal: #2dd4bf; --blue: #0ea5e9;
+    --red: #f87171; --green: #34d399; --amber: #fbbf24;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font: 14px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
+  header {
+    display: flex; align-items: center; gap: 12px; padding: 10px 20px;
+    background: var(--panel); border-bottom: 1px solid var(--line);
+    position: sticky; top: 0; z-index: 10;
+  }
+  header img { width: 34px; height: 34px; }
+  header h1 { font-size: 18px; margin: 0; font-weight: 650; letter-spacing: 0.3px; }
+  header h1 span { color: var(--muted); font-weight: 400; font-size: 12px; margin-left: 8px; }
+  #status {
+    margin-left: auto; display: flex; align-items: center; gap: 8px;
+    background: var(--panel2); border: 1px solid var(--line);
+    padding: 5px 14px; border-radius: 999px; font-size: 13px;
+  }
+  .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--muted); }
+  .dot.on { background: var(--green); box-shadow: 0 0 8px var(--green); }
+  .dot.mid { background: var(--amber); box-shadow: 0 0 8px var(--amber); }
+  main { max-width: 980px; margin: 20px auto; padding: 0 16px; display: grid; gap: 16px; }
+  .card {
+    background: var(--panel); border: 1px solid var(--line);
+    border-radius: 12px; padding: 16px 18px;
+  }
+  .card h2 { margin: 0 0 12px; font-size: 14px; text-transform: uppercase; color: var(--muted); letter-spacing: 1px; }
+  .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: 10px; }
+  label { display: block; margin-bottom: 10px; color: var(--muted); font-size: 13px; }
+  input {
+    display: block; width: 100%; margin-top: 4px; padding: 8px 10px;
+    background: var(--bg); border: 1px solid var(--line); border-radius: 8px;
+    color: var(--text); font: inherit;
+  }
+  input:focus { outline: none; border-color: var(--teal); }
+  button {
+    padding: 7px 14px; border-radius: 8px; border: 1px solid var(--line);
+    background: var(--panel2); color: var(--text); font: inherit; cursor: pointer;
+  }
+  button:hover { border-color: var(--teal); }
+  button:disabled { opacity: 0.5; cursor: not-allowed; }
+  button.primary { background: linear-gradient(135deg, #0ea5e9, #2dd4bf); color: #06202c; border: none; font-weight: 600; }
+  button.danger { background: transparent; border-color: var(--red); color: var(--red); }
+  .msg { font-size: 13px; margin-left: 8px; }
+  .msg.ok { color: var(--green); } .msg.err { color: var(--red); }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th { text-align: left; color: var(--muted); font-weight: 500; padding: 6px 8px; border-bottom: 1px solid var(--line); }
+  td { padding: 6px 8px; border-bottom: 1px solid rgba(36,52,79,0.5); }
+  td.lat-ok { color: var(--green); } td.lat-bad { color: var(--red); }
+  tr:hover td { background: rgba(45,212,191,0.05); }
+  .skip { color: var(--amber); font-size: 12px; margin-top: 6px; }
+  #log {
+    height: 260px; overflow-y: auto; background: var(--bg); border: 1px solid var(--line);
+    border-radius: 8px; padding: 10px 12px; margin: 0; white-space: pre-wrap; word-break: break-all;
+    font: 12px/1.45 ui-monospace, "JetBrains Mono", monospace; color: #9fb4d0;
+  }
+  .hint { color: var(--muted); font-size: 12px; margin-top: 8px; }
+  details summary { cursor: pointer; color: var(--muted); }
+</style>
+</head>
+<body>
+<header>
+  <img src="/icon.svg" alt="ovpnc">
+  <h1>ovpnc<span>local .ovpn profiles → fastest server → connect</span></h1>
+  <div id="status"><span class="dot" id="dot"></span><span id="status-text">Idle</span></div>
+  <button id="btn-disconnect" class="danger" hidden>Disconnect</button>
+</header>
+<main>
+  <section class="card">
+    <h2>Setup</h2>
+    <label>Profiles folder (scanned recursively for .ovpn files)
+      <input id="profiles-dir" placeholder="~/ovpn">
+    </label>
+    <label>VPN username
+      <input id="username" autocomplete="off">
+    </label>
+    <label>VPN password <span style="opacity:.7">(leave empty to keep the saved one)</span>
+      <input id="password" type="password" autocomplete="new-password" placeholder="••••••••">
+    </label>
+    <div class="row" style="margin-bottom:0">
+      <button id="btn-save" class="primary">Save settings</button>
+      <span id="setup-msg" class="msg"></span>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>Servers <span id="srv-count" style="text-transform:none;letter-spacing:0"></span></h2>
+    <div class="row">
+      <button id="btn-rescan">Rescan profiles</button>
+      <button id="btn-ping" class="primary">Ping all servers</button>
+      <input id="filter" placeholder="filter by host / profile…" style="width:auto;flex:1;margin:0">
+    </div>
+    <div style="max-height:340px;overflow:auto">
+      <table>
+        <thead><tr><th>#</th><th>Server</th><th>Latency</th><th>Profile</th><th></th></tr></thead>
+        <tbody id="servers-body"><tr><td colspan="5" style="color:var(--muted)">Rescan to load servers.</td></tr></tbody>
+      </table>
+    </div>
+    <div id="skipped"></div>
+    <div class="hint">Rows are sorted fastest-first after “Ping all”. Connecting asks for your admin (sudo) password via a desktop dialog.</div>
+  </section>
+
+  <section class="card">
+    <h2>OpenVPN log</h2>
+    <div class="row"><button id="btn-clearlog">Clear</button><span style="color:var(--muted);font-size:12px">auto-follows while connected</span></div>
+    <pre id="log"></pre>
+  </section>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+let entries = [];
+let latency = {};          // "host:port" -> {ok, ms, error}
+let logNext = 0;
+let followLog = true;
+
+async function api(path, opts) {
+  const res = await fetch(path, opts);
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || res.statusText);
+  return data;
+}
+
+/* ---------- status polling ---------- */
+function renderConn(conn) {
+  const dot = $("dot"), text = $("status-text"), btn = $("btn-disconnect");
+  if (conn.connected) {
+    dot.className = "dot on";
+    text.textContent = `Connected — ${conn.host}:${conn.port} (${conn.profile})`;
+    btn.hidden = false;
+  } else if (conn.running) {
+    dot.className = "dot mid";
+    text.textContent = `Connecting — ${conn.host}:${conn.port} ...`;
+    btn.hidden = false;
+  } else {
+    dot.className = "dot";
+    text.textContent = "Idle";
+    btn.hidden = true;
+  }
+}
+
+/* ---------- setup ---------- */
+async function loadState() {
+  const s = await api("/api/state");
+  if (s.config) {
+    $("profiles-dir").value = s.config.profilesDir;
+    $("username").value = s.config.username;
+  }
+  renderConn(s.conn);
+  if (s.configured && entries.length === 0) rescan(false);
+}
+
+$("btn-save").onclick = async () => {
+  const msg = $("setup-msg");
+  msg.textContent = ""; msg.className = "msg";
+  try {
+    await api("/api/config", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        profilesDir: $("profiles-dir").value.trim(),
+        username: $("username").value.trim(),
+        password: $("password").value,
+      }),
+    });
+    msg.textContent = "✔ Saved"; msg.className = "msg ok";
+    $("password").value = "";
+    rescan(false);
+  } catch (e) { msg.textContent = `✖ ${e.message}`; msg.className = "msg err"; }
+};
+
+/* ---------- servers ---------- */
+async function rescan(clearLatency = true) {
+  const tbody = $("servers-body");
+  try {
+    const d = await api("/api/profiles");
+    entries = d.entries;
+    if (clearLatency) latency = {};
+    $("srv-count").textContent = `— ${d.profilesCount} profile(s), ${entries.length} server(s) in ${d.profilesDir}`;
+    $("skipped").innerHTML = (d.skipped || [])
+      .map((s) => `<div class="skip">⚠ Skipping ${s.file.split("/").pop()}: ${s.reason}</div>`)
+      .join("");
+    renderServers();
+  } catch (e) {
+    tbody.innerHTML = `<tr><td colspan="5" style="color:var(--red)">${e.message}</td></tr>`;
+  }
+}
+
+function fmtLat(l) {
+  if (!l) return "—";
+  return l.ok ? `${l.ms} ms` : `timeout/${l.error}`;
+}
+
+function renderServers() {
+  const q = $("filter").value.trim().toLowerCase();
+  const rows = entries
+    .filter((e) => !q || `${e.host} ${e.name}`.toLowerCase().includes(q))
+    .sort((a, b) => {
+      const ra = latency[`${a.host}:${a.port}`], rb = latency[`${b.host}:${b.port}`];
+      if (ra?.ok && rb?.ok) return ra.ms - rb.ms;
+      if (ra?.ok) return -1;
+      if (rb?.ok) return 1;
+      return 0;
+    });
+  $("servers-body").innerHTML = rows.map((e, i) => {
+    const key = `${e.host}:${e.port}`;
+    const l = latency[key];
+    const cls = l ? (l.ok ? "lat-ok" : "lat-bad") : "";
+    return `<tr>
+      <td>${i + 1}</td>
+      <td>${e.host}<span style="color:var(--muted)">:${e.port}</span></td>
+      <td class="${cls}">${fmtLat(l)}</td>
+      <td style="color:var(--muted)">${e.name}</td>
+      <td><button data-host="${e.host}" data-port="${e.port}" data-file="${e.file}" class="connect">Connect</button></td>
+    </tr>`;
+  }).join("") || `<tr><td colspan="5" style="color:var(--muted)">No servers.</td></tr>`;
+  for (const b of document.querySelectorAll("button.connect")) b.onclick = () => connect(b.dataset);
+}
+
+$("filter").oninput = renderServers;
+$("btn-rescan").onclick = () => rescan();
+
+$("btn-ping").onclick = async () => {
+  const b = $("btn-ping");
+  b.disabled = true; b.textContent = "Pinging…";
+  try {
+    const d = await api("/api/ping", { method: "POST" });
+    for (const r of d.results) latency[`${r.host}:${r.port}`] = r;
+    renderServers();
+  } catch (e) { alert(e.message); }
+  b.disabled = false; b.textContent = "Ping all servers";
+};
+
+/* ---------- connect / disconnect ---------- */
+async function connect({ host, port, file }) {
+  try {
+    await api("/api/connect", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ host, port: Number(port), file }),
+    });
+    followLog = true;
+    loadState();
+  } catch (e) { alert(e.message); }
+}
+
+$("btn-disconnect").onclick = async () => {
+  try { await api("/api/disconnect", { method: "POST" }); } catch (e) { alert(e.message); }
+};
+
+/* ---------- logs ---------- */
+async function pollLogs() {
+  try {
+    const d = await api(`/api/logs?since=${logNext}`);
+    logNext = d.next;
+    renderConn(d.conn);
+    if (d.logs.length) {
+      const el = $("log");
+      el.textContent += d.logs.map((l) => l.text).join("\n") + "\n";
+      if (followLog) el.scrollTop = el.scrollHeight;
+    }
+  } catch { /* server restarts reset `since`; recover below */
+    logNext = 0;
+  }
+}
+
+$("log").onscroll = () => {
+  const el = $("log");
+  followLog = el.scrollTop + el.clientHeight >= el.scrollHeight - 24;
+};
+$("btn-clearlog").onclick = async () => {
+  await api("/api/logs/clear", { method: "POST" }).catch(() => {});
+  $("log").textContent = ""; logNext = 0;
+};
+
+/* ---------- boot ---------- */
+loadState();
+setInterval(pollLogs, 1200);
+</script>
+</body>
+</html>
