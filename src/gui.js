@@ -28,7 +28,6 @@ import {
   getFilterSettings,
   saveFilterSettings,
 } from "./lib.js";
-import { fileURLToPath } from "node:url";
 
 const HELPER_PATH = fileURLToPath(new URL("./route-helper.js", import.meta.url));
 

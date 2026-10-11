@@ -110,6 +110,8 @@ filtering is on. DNS-over-TCP and DoH bypass the watcher. On systems where
 another service aggressively rewrites `/etc/resolv.conf` (e.g. systemd-resolved
 regenerating it), the takeover is best-effort.
 
+## Usage
+
 
 ```bash
 ovpnc list              # scan folder, print every server from every file
