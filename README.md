@@ -103,12 +103,15 @@ bun src/gui.js        # or: node src/gui.js
 ```
 
 This starts a tiny server on `http://127.0.0.1:7877` (localhost only) and opens
-your browser. From there you can:
+your browser with a mobile-style UI:
 
-- **Setup** — profiles folder, username, password (same `~/.config/ovpnc/config.json`)
-- **Servers** — rescan profiles, ping all servers, sorted table with latency
-- **Connect** — click any row (fastest first after pinging)
-- **Live log** — follow OpenVPN output in real time, disconnect button
+- **Big Connect button** — connects to the fastest pinged server; while running
+  it becomes Cancel/Disconnect. Connection state is shown in the header pill.
+- **Servers** — opens a bottom-sheet modal with every config's servers: tap to
+  connect, with **Rescan** and **Ping all** buttons in the sheet (sorted
+  fastest-first after pinging).
+- **Settings** — bottom-sheet modal with two tabs: **Setup** (profiles folder,
+  username, password) and **Logs** (live OpenVPN output, auto-follow, clear).
 
 Instead of terminal `sudo`, the GUI asks for root through `pkexec`, so a normal
 desktop password dialog appears when connecting (and again when disconnecting).

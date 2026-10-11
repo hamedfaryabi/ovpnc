@@ -2,129 +2,253 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>ovpnc — OpenVPN launcher</title>
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
 <style>
+  /* Tailwind palette: teal = primary, zinc = neutral */
   :root {
-    --bg: #0b1220; --panel: #131c2e; --panel2: #18243a; --line: #24344f;
-    --text: #dbe4f0; --muted: #8296b3; --teal: #2dd4bf; --blue: #0ea5e9;
-    --red: #f87171; --green: #34d399; --amber: #fbbf24;
+    --teal-50:#f0fdfa; --teal-300:#5eead4; --teal-400:#2dd4bf; --teal-500:#14b8a6;
+    --teal-600:#0d9488; --teal-700:#0f766e;
+    --zinc-950:#09090b; --zinc-900:#18181b; --zinc-800:#27272a;
+    --zinc-700:#3f3f46; --zinc-600:#52525b; --zinc-400:#a1a1aa;
+    --zinc-300:#d4d4d8; --zinc-200:#e4e4e7; --zinc-100:#f4f4f5;
   }
-  * { box-sizing: border-box; }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { height: 100%; }
   body {
-    margin: 0; background: var(--bg); color: var(--text);
-    font: 14px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+    margin: 0; background: var(--zinc-950); color: var(--zinc-100);
+    font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
   }
+  #app { max-width: 26rem; margin: 0 auto; min-height: 100dvh; display: flex; flex-direction: column;
+    background: var(--zinc-950); border-left: 1px solid var(--zinc-800); border-right: 1px solid var(--zinc-800); }
+
+  /* ---------- header ---------- */
   header {
-    display: flex; align-items: center; gap: 12px; padding: 10px 20px;
-    background: var(--panel); border-bottom: 1px solid var(--line);
-    position: sticky; top: 0; z-index: 10;
+    display: flex; align-items: center; gap: 10px; padding: 12px 16px;
+    background: color-mix(in srgb, var(--zinc-900) 80%, transparent);
+    backdrop-filter: blur(8px); border-bottom: 1px solid var(--zinc-800);
+    position: sticky; top: 0; z-index: 20;
   }
-  header img { width: 34px; height: 34px; }
-  header h1 { font-size: 18px; margin: 0; font-weight: 650; letter-spacing: 0.3px; }
-  header h1 span { color: var(--muted); font-weight: 400; font-size: 12px; margin-left: 8px; }
-  #status {
-    margin-left: auto; display: flex; align-items: center; gap: 8px;
-    background: var(--panel2); border: 1px solid var(--line);
-    padding: 5px 14px; border-radius: 999px; font-size: 13px;
+  header img { width: 30px; height: 30px; }
+  header h1 { font-size: 17px; margin: 0; font-weight: 700; letter-spacing: .3px; }
+  .pill {
+    margin-left: auto; display: flex; align-items: center; gap: 7px;
+    background: var(--zinc-900); border: 1px solid var(--zinc-800);
+    padding: 4px 12px; border-radius: 999px; font-size: 12px; color: var(--zinc-300);
+    max-width: 60%; overflow: hidden;
   }
-  .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--muted); }
-  .dot.on { background: var(--green); box-shadow: 0 0 8px var(--green); }
-  .dot.mid { background: var(--amber); box-shadow: 0 0 8px var(--amber); }
-  main { max-width: 980px; margin: 20px auto; padding: 0 16px; display: grid; gap: 16px; }
-  .card {
-    background: var(--panel); border: 1px solid var(--line);
-    border-radius: 12px; padding: 16px 18px;
+  .pill span.txt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--zinc-600); }
+  .dot.on { background: var(--teal-400); box-shadow: 0 0 8px var(--teal-500); }
+  .dot.mid { background: var(--teal-500); animation: pulse 1.2s ease-in-out infinite; }
+  @keyframes pulse { 50% { opacity: .35; } }
+
+  /* ---------- main ---------- */
+  main { flex: 1; display: flex; flex-direction: column; gap: 14px; padding: 20px 16px 28px; }
+  .connect-card {
+    background: var(--zinc-900); border: 1px solid var(--zinc-800); border-radius: 20px;
+    padding: 22px 18px; display: flex; flex-direction: column; align-items: center; gap: 18px;
   }
-  .card h2 { margin: 0 0 12px; font-size: 14px; text-transform: uppercase; color: var(--muted); letter-spacing: 1px; }
-  .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: 10px; }
-  label { display: block; margin-bottom: 10px; color: var(--muted); font-size: 13px; }
+  #conn-title { font-size: 16px; font-weight: 650; }
+  #conn-sub { font-size: 13px; color: var(--zinc-400); text-align: center; }
+  #conn-sub b { color: var(--teal-300); font-weight: 600; }
+  .btn-main {
+    width: 100%; height: 64px; border: none; border-radius: 18px; cursor: pointer;
+    font: 700 18px/1 system-ui, sans-serif; letter-spacing: .4px;
+    background: linear-gradient(180deg, var(--teal-400), var(--teal-500));
+    color: var(--zinc-950); transition: filter .15s, transform .05s;
+  }
+  .btn-main:hover { filter: brightness(1.08); }
+  .btn-main:active { transform: scale(.985); }
+  .btn-main.stop {
+    background: var(--zinc-900); border: 2px solid var(--teal-500); color: var(--teal-300);
+  }
+  .btn-main:disabled { opacity: .55; cursor: wait; }
+  .quick-row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .btn-quick {
+    display: flex; align-items: center; justify-content: center; gap: 8px;
+    padding: 13px 10px; border-radius: 14px; cursor: pointer; font: 600 14px system-ui, sans-serif;
+    background: var(--zinc-900); border: 1px solid var(--zinc-800); color: var(--zinc-100);
+  }
+  .btn-quick:hover { border-color: var(--teal-600); }
+  .btn-quick .badge {
+    background: var(--teal-500); color: var(--zinc-950); border-radius: 999px;
+    font-size: 11px; font-weight: 700; padding: 1px 8px;
+  }
+
+  /* ---------- modals (bottom sheets) ---------- */
+  .modal { position: fixed; inset: 0; z-index: 40; display: flex; align-items: flex-end; justify-content: center; }
+  .modal[hidden] { display: none; }
+  .backdrop { position: absolute; inset: 0; background: rgb(9 9 11 / .72); }
+  .sheet {
+    position: relative; width: 100%; max-width: 26rem; max-height: 86dvh;
+    background: var(--zinc-900); border: 1px solid var(--zinc-800); border-bottom: none;
+    border-radius: 22px 22px 0 0; display: flex; flex-direction: column;
+    animation: up .18s ease-out;
+  }
+  @keyframes up { from { transform: translateY(24px); opacity: .4; } }
+  .sheet-head {
+    display: flex; align-items: center; gap: 8px; padding: 14px 16px; border-bottom: 1px solid var(--zinc-800);
+  }
+  .sheet-head h2 { margin: 0; font-size: 15px; font-weight: 700; }
+  .sheet-head .spacer { flex: 1; }
+  .x {
+    flex: none; width: 30px; height: 30px; border-radius: 999px; cursor: pointer;
+    background: var(--zinc-800); border: none; color: var(--zinc-300); font-size: 16px;
+  }
+  .sheet-body { overflow-y: auto; padding: 10px 16px 20px; }
+
+  /* small buttons inside sheets */
+  .btn-sm {
+    padding: 7px 13px; border-radius: 10px; cursor: pointer; font: 600 13px system-ui, sans-serif;
+    background: var(--zinc-800); border: 1px solid var(--zinc-700); color: var(--zinc-100);
+  }
+  .btn-sm:hover { border-color: var(--teal-500); }
+  .btn-sm.primary { background: var(--teal-500); border-color: var(--teal-500); color: var(--zinc-950); }
+  .btn-sm:disabled { opacity: .55; cursor: wait; }
+
+  /* ---------- server list ---------- */
+  .skip { color: var(--zinc-400); font-size: 12px; padding: 6px 0; border-bottom: 1px dashed var(--zinc-800); }
+  .srv {
+    width: 100%; display: flex; align-items: center; gap: 12px; text-align: left; cursor: pointer;
+    background: none; border: none; border-bottom: 1px solid var(--zinc-800); padding: 13px 2px; color: var(--zinc-100);
+    font: inherit;
+  }
+  .srv:hover { background: color-mix(in srgb, var(--teal-500) 7%, transparent); }
+  .srv .name { font-weight: 600; font-size: 14px; }
+  .srv .prof { font-size: 12px; color: var(--zinc-400); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .srv .lat { margin-left: auto; flex: none; font-size: 12px; font-weight: 700; color: var(--zinc-400); }
+  .srv .lat.ok { color: var(--teal-400); }
+  .srv .chev { flex: none; color: var(--zinc-600); }
+  .empty { color: var(--zinc-400); font-size: 13px; padding: 18px 0; text-align: center; }
+
+  /* ---------- settings tabs ---------- */
+  .tabs { display: flex; gap: 4px; padding: 10px 16px 0; }
+  .tab {
+    flex: 1; padding: 9px 0; border-radius: 10px 10px 0 0; cursor: pointer; font: 600 13px system-ui, sans-serif;
+    background: none; border: 1px solid transparent; border-bottom: none; color: var(--zinc-400);
+  }
+  .tab.active { background: var(--zinc-950); border-color: var(--zinc-800); color: var(--teal-300); }
+  label.field { display: block; margin-bottom: 12px; color: var(--zinc-400); font-size: 12px; }
   input {
-    display: block; width: 100%; margin-top: 4px; padding: 8px 10px;
-    background: var(--bg); border: 1px solid var(--line); border-radius: 8px;
-    color: var(--text); font: inherit;
+    display: block; width: 100%; margin-top: 5px; padding: 10px 12px;
+    background: var(--zinc-950); border: 1px solid var(--zinc-700); border-radius: 10px;
+    color: var(--zinc-100); font: inherit;
   }
-  input:focus { outline: none; border-color: var(--teal); }
-  button {
-    padding: 7px 14px; border-radius: 8px; border: 1px solid var(--line);
-    background: var(--panel2); color: var(--text); font: inherit; cursor: pointer;
-  }
-  button:hover { border-color: var(--teal); }
-  button:disabled { opacity: 0.5; cursor: not-allowed; }
-  button.primary { background: linear-gradient(135deg, #0ea5e9, #2dd4bf); color: #06202c; border: none; font-weight: 600; }
-  button.danger { background: transparent; border-color: var(--red); color: var(--red); }
-  .msg { font-size: 13px; margin-left: 8px; }
-  .msg.ok { color: var(--green); } .msg.err { color: var(--red); }
-  table { width: 100%; border-collapse: collapse; font-size: 13px; }
-  th { text-align: left; color: var(--muted); font-weight: 500; padding: 6px 8px; border-bottom: 1px solid var(--line); }
-  td { padding: 6px 8px; border-bottom: 1px solid rgba(36,52,79,0.5); }
-  td.lat-ok { color: var(--green); } td.lat-bad { color: var(--red); }
-  tr:hover td { background: rgba(45,212,191,0.05); }
-  .skip { color: var(--amber); font-size: 12px; margin-top: 6px; }
+  input:focus { outline: none; border-color: var(--teal-500); }
+  .msg { font-size: 12px; margin-left: 8px; }
+  .msg.ok { color: var(--teal-400); } .msg.err { color: var(--zinc-300); }
   #log {
-    height: 260px; overflow-y: auto; background: var(--bg); border: 1px solid var(--line);
-    border-radius: 8px; padding: 10px 12px; margin: 0; white-space: pre-wrap; word-break: break-all;
-    font: 12px/1.45 ui-monospace, "JetBrains Mono", monospace; color: #9fb4d0;
+    height: 320px; overflow-y: auto; background: var(--zinc-950); border: 1px solid var(--zinc-800);
+    border-radius: 12px; padding: 10px 12px; margin: 12px 0; white-space: pre-wrap; word-break: break-all;
+    font: 11.5px/1.45 ui-monospace, "JetBrains Mono", monospace; color: var(--zinc-300);
   }
-  .hint { color: var(--muted); font-size: 12px; margin-top: 8px; }
-  details summary { cursor: pointer; color: var(--muted); }
+  .hint { color: var(--zinc-400); font-size: 11.5px; }
+
+  /* ---------- toast ---------- */
+  #toast {
+    position: fixed; left: 50%; bottom: 26px; transform: translateX(-50%); z-index: 60;
+    max-width: 22rem; padding: 10px 16px; border-radius: 12px; font-size: 13px;
+    background: var(--zinc-800); border: 1px solid var(--zinc-700); color: var(--zinc-100);
+    box-shadow: 0 8px 24px rgb(0 0 0 / .45);
+  }
+  #toast.ok { border-color: var(--teal-500); }
 </style>
 </head>
 <body>
-<header>
-  <img src="/icon.svg" alt="ovpnc">
-  <h1>ovpnc<span>local .ovpn profiles → fastest server → connect</span></h1>
-  <div id="status"><span class="dot" id="dot"></span><span id="status-text">Idle</span></div>
-  <button id="btn-disconnect" class="danger" hidden>Disconnect</button>
-</header>
-<main>
-  <section class="card">
-    <h2>Setup</h2>
-    <label>Profiles folder (scanned recursively for .ovpn files)
-      <input id="profiles-dir" placeholder="~/ovpn">
-    </label>
-    <label>VPN username
-      <input id="username" autocomplete="off">
-    </label>
-    <label>VPN password <span style="opacity:.7">(leave empty to keep the saved one)</span>
-      <input id="password" type="password" autocomplete="new-password" placeholder="••••••••">
-    </label>
-    <div class="row" style="margin-bottom:0">
-      <button id="btn-save" class="primary">Save settings</button>
-      <span id="setup-msg" class="msg"></span>
-    </div>
-  </section>
+<div id="app">
+  <header>
+    <img src="/icon.svg" alt="ovpnc">
+    <h1>ovpnc</h1>
+    <div class="pill"><span class="dot" id="dot"></span><span class="txt" id="status-text">Idle</span></div>
+  </header>
 
-  <section class="card">
-    <h2>Servers <span id="srv-count" style="text-transform:none;letter-spacing:0"></span></h2>
-    <div class="row">
-      <button id="btn-rescan">Rescan profiles</button>
-      <button id="btn-ping" class="primary">Ping all servers</button>
-      <input id="filter" placeholder="filter by host / profile…" style="width:auto;flex:1;margin:0">
-    </div>
-    <div style="max-height:340px;overflow:auto">
-      <table>
-        <thead><tr><th>#</th><th>Server</th><th>Latency</th><th>Profile</th><th></th></tr></thead>
-        <tbody id="servers-body"><tr><td colspan="5" style="color:var(--muted)">Rescan to load servers.</td></tr></tbody>
-      </table>
-    </div>
-    <div id="skipped"></div>
-    <div class="hint">Rows are sorted fastest-first after “Ping all”. Connecting asks for your admin (sudo) password via a desktop dialog.</div>
-  </section>
+  <main>
+    <section class="connect-card">
+      <div>
+        <div id="conn-title">Not connected</div>
+        <div id="conn-sub">Tap Connect for the fastest server, or pick one from Servers.</div>
+      </div>
+      <button id="btn-main" class="btn-main">Connect</button>
+    </section>
 
-  <section class="card">
-    <h2>OpenVPN log</h2>
-    <div class="row"><button id="btn-clearlog">Clear</button><span style="color:var(--muted);font-size:12px">auto-follows while connected</span></div>
-    <pre id="log"></pre>
-  </section>
-</main>
+    <div class="quick-row">
+      <button id="btn-servers" class="btn-quick">Servers <span class="badge" id="srv-badge" hidden>0</span></button>
+      <button id="btn-settings" class="btn-quick">Settings</button>
+    </div>
+  </main>
+
+  <!-- ===== Servers bottom sheet ===== -->
+  <div id="modal-servers" class="modal" hidden>
+    <div class="backdrop" data-close></div>
+    <div class="sheet">
+      <div class="sheet-head">
+        <h2>Choose a server</h2>
+        <div class="spacer"></div>
+        <button id="btn-rescan" class="btn-sm">Rescan</button>
+        <button id="btn-ping" class="btn-sm primary">Ping all</button>
+        <button class="x" data-close>✕</button>
+      </div>
+      <div class="sheet-body">
+        <div id="skipped"></div>
+        <div id="server-list"><div class="empty">Loading profiles…</div></div>
+        <div class="hint">Sorted fastest-first after “Ping all”. Tapping a server connects to it.</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===== Settings bottom sheet ===== -->
+  <div id="modal-settings" class="modal" hidden>
+    <div class="backdrop" data-close></div>
+    <div class="sheet">
+      <div class="sheet-head">
+        <h2>Settings</h2>
+        <div class="spacer"></div>
+        <button class="x" data-close>✕</button>
+      </div>
+      <div class="tabs">
+        <button class="tab active" data-tab="setup">Setup</button>
+        <button class="tab" data-tab="logs">Logs</button>
+      </div>
+      <div class="sheet-body">
+        <div id="tab-setup">
+          <label class="field">Profiles folder (scanned recursively for .ovpn files)
+            <input id="profiles-dir" placeholder="~/ovpn">
+          </label>
+          <label class="field">VPN username
+            <input id="username" autocomplete="off">
+          </label>
+          <label class="field">VPN password — leave empty to keep the saved one
+            <input id="password" type="password" autocomplete="new-password" placeholder="••••••••">
+          </label>
+          <div style="display:flex;align-items:center">
+            <button id="btn-save" class="btn-sm primary">Save settings</button>
+            <span id="setup-msg" class="msg"></span>
+          </div>
+        </div>
+        <div id="tab-logs" hidden>
+          <pre id="log"></pre>
+          <div style="display:flex;align-items:center;gap:8px">
+            <button id="btn-clearlog" class="btn-sm">Clear</button>
+            <span class="hint">auto-follows while visible</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" hidden></div>
+</div>
+
 <script>
 const $ = (id) => document.getElementById(id);
 let entries = [];
 let latency = {};          // "host:port" -> {ok, ms, error}
 let logNext = 0;
+let logsVisible = false;
 let followLog = true;
+let toastTimer = null;
 
 async function api(path, opts) {
   const res = await fetch(path, opts);
@@ -133,21 +257,66 @@ async function api(path, opts) {
   return data;
 }
 
-/* ---------- status polling ---------- */
+function toast(msg, ok = false) {
+  const el = $("toast");
+  el.textContent = msg;
+  el.className = ok ? "ok" : "";
+  el.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => (el.hidden = true), 3200);
+}
+
+/* ---------- modals ---------- */
+function openModal(id) { $(id).hidden = false; }
+function closeModal(id) { $(id).hidden = true; }
+for (const m of document.querySelectorAll(".modal")) {
+  for (const el of m.querySelectorAll("[data-close]")) {
+    el.onclick = () => (m.hidden = true);
+  }
+}
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") for (const m of document.querySelectorAll(".modal")) m.hidden = true;
+});
+
+$("btn-servers").onclick = () => { openModal("modal-servers"); if (!entries.length) rescan(); };
+$("btn-settings").onclick = () => openModal("modal-settings");
+
+/* settings tabs */
+for (const t of document.querySelectorAll(".tab")) {
+  t.onclick = () => {
+    for (const o of document.querySelectorAll(".tab")) o.classList.toggle("active", o === t);
+    $("tab-setup").hidden = t.dataset.tab !== "setup";
+    $("tab-logs").hidden = t.dataset.tab !== "logs";
+    logsVisible = t.dataset.tab === "logs";
+    if (logsVisible) { followLog = true; $("log").scrollTop = $("log").scrollHeight; }
+  };
+}
+
+/* ---------- status ---------- */
 function renderConn(conn) {
-  const dot = $("dot"), text = $("status-text"), btn = $("btn-disconnect");
+  const dot = $("dot"), text = $("status-text"), btn = $("btn-main");
+  const title = $("conn-title"), sub = $("conn-sub");
   if (conn.connected) {
     dot.className = "dot on";
-    text.textContent = `Connected — ${conn.host}:${conn.port} (${conn.profile})`;
-    btn.hidden = false;
+    text.textContent = `Connected`;
+    title.textContent = `Connected`;
+    sub.innerHTML = `<b>${conn.host}:${conn.port}</b> — ${conn.profile}`;
+    btn.textContent = "Disconnect";
+    btn.classList.add("stop");
   } else if (conn.running) {
     dot.className = "dot mid";
-    text.textContent = `Connecting — ${conn.host}:${conn.port} ...`;
-    btn.hidden = false;
+    text.textContent = "Connecting…";
+    title.textContent = "Connecting…";
+    sub.innerHTML = `<b>${conn.host}:${conn.port}</b> — approve the password dialog if it appears`;
+    btn.textContent = "Cancel";
+    btn.classList.add("stop");
   } else {
     dot.className = "dot";
     text.textContent = "Idle";
-    btn.hidden = true;
+    title.textContent = "Not connected";
+    sub.textContent = "Tap Connect for the fastest server, or pick one from Servers.";
+    btn.textContent = "Connect";
+    btn.classList.remove("stop");
   }
 }
 
@@ -159,7 +328,7 @@ async function loadState() {
     $("username").value = s.config.username;
   }
   renderConn(s.conn);
-  if (s.configured && entries.length === 0) rescan(false);
+  if (s.configured && !entries.length) rescan();
 }
 
 $("btn-save").onclick = async () => {
@@ -177,59 +346,63 @@ $("btn-save").onclick = async () => {
     });
     msg.textContent = "✔ Saved"; msg.className = "msg ok";
     $("password").value = "";
-    rescan(false);
+    toast("Settings saved", true);
+    rescan();
   } catch (e) { msg.textContent = `✖ ${e.message}`; msg.className = "msg err"; }
 };
 
 /* ---------- servers ---------- */
+function fmtLat(l) { return l ? (l.ok ? `${l.ms} ms` : `timeout`) : "—"; }
+
+function sortedEntries() {
+  return [...entries].sort((a, b) => {
+    const ra = latency[`${a.host}:${a.port}`], rb = latency[`${b.host}:${b.port}`];
+    if (ra?.ok && rb?.ok) return ra.ms - rb.ms;
+    if (ra?.ok) return -1;
+    if (rb?.ok) return 1;
+    return 0;
+  });
+}
+
+function renderServers() {
+  $("srv-badge").hidden = !entries.length;
+  $("srv-badge").textContent = entries.length;
+  const rows = sortedEntries();
+  $("server-list").innerHTML = rows.length
+    ? rows.map((e) => {
+        const l = latency[`${e.host}:${e.port}`];
+        return `<button class="srv" data-host="${e.host}" data-port="${e.port}" data-file="${e.file}">
+          <div>
+            <div class="name">${e.host}<span style="color:var(--zinc-400)">:${e.port}</span></div>
+            <div class="prof">${e.name}</div>
+          </div>
+          <span class="lat ${l?.ok ? "ok" : ""}">${fmtLat(l)}</span>
+          <span class="chev">›</span>
+        </button>`;
+      }).join("")
+    : `<div class="empty">No servers — try Rescan.</div>`;
+  for (const b of document.querySelectorAll(".srv")) b.onclick = () => { closeModal("modal-servers"); connect(b.dataset); };
+}
+
 async function rescan(clearLatency = true) {
-  const tbody = $("servers-body");
+  const b = $("btn-rescan");
+  b.disabled = true; b.textContent = "Scanning…";
   try {
     const d = await api("/api/profiles");
     entries = d.entries;
     if (clearLatency) latency = {};
-    $("srv-count").textContent = `— ${d.profilesCount} profile(s), ${entries.length} server(s) in ${d.profilesDir}`;
     $("skipped").innerHTML = (d.skipped || [])
       .map((s) => `<div class="skip">⚠ Skipping ${s.file.split("/").pop()}: ${s.reason}</div>`)
       .join("");
     renderServers();
+    if (clearLatency) toast(`Found ${entries.length} server(s)`, true);
   } catch (e) {
-    tbody.innerHTML = `<tr><td colspan="5" style="color:var(--red)">${e.message}</td></tr>`;
+    $("server-list").innerHTML = `<div class="empty">${e.message}</div>`;
+    toast(e.message);
   }
+  b.disabled = false; b.textContent = "Rescan";
 }
 
-function fmtLat(l) {
-  if (!l) return "—";
-  return l.ok ? `${l.ms} ms` : `timeout/${l.error}`;
-}
-
-function renderServers() {
-  const q = $("filter").value.trim().toLowerCase();
-  const rows = entries
-    .filter((e) => !q || `${e.host} ${e.name}`.toLowerCase().includes(q))
-    .sort((a, b) => {
-      const ra = latency[`${a.host}:${a.port}`], rb = latency[`${b.host}:${b.port}`];
-      if (ra?.ok && rb?.ok) return ra.ms - rb.ms;
-      if (ra?.ok) return -1;
-      if (rb?.ok) return 1;
-      return 0;
-    });
-  $("servers-body").innerHTML = rows.map((e, i) => {
-    const key = `${e.host}:${e.port}`;
-    const l = latency[key];
-    const cls = l ? (l.ok ? "lat-ok" : "lat-bad") : "";
-    return `<tr>
-      <td>${i + 1}</td>
-      <td>${e.host}<span style="color:var(--muted)">:${e.port}</span></td>
-      <td class="${cls}">${fmtLat(l)}</td>
-      <td style="color:var(--muted)">${e.name}</td>
-      <td><button data-host="${e.host}" data-port="${e.port}" data-file="${e.file}" class="connect">Connect</button></td>
-    </tr>`;
-  }).join("") || `<tr><td colspan="5" style="color:var(--muted)">No servers.</td></tr>`;
-  for (const b of document.querySelectorAll("button.connect")) b.onclick = () => connect(b.dataset);
-}
-
-$("filter").oninput = renderServers;
 $("btn-rescan").onclick = () => rescan();
 
 $("btn-ping").onclick = async () => {
@@ -239,8 +412,10 @@ $("btn-ping").onclick = async () => {
     const d = await api("/api/ping", { method: "POST" });
     for (const r of d.results) latency[`${r.host}:${r.port}`] = r;
     renderServers();
-  } catch (e) { alert(e.message); }
-  b.disabled = false; b.textContent = "Ping all servers";
+    const best = d.results.find((r) => r.ok);
+    toast(best ? `Fastest: ${best.host} (${best.ms} ms)` : "No server reachable", true);
+  } catch (e) { toast(e.message); }
+  b.disabled = false; b.textContent = "Ping all";
 };
 
 /* ---------- connect / disconnect ---------- */
@@ -252,12 +427,18 @@ async function connect({ host, port, file }) {
       body: JSON.stringify({ host, port: Number(port), file }),
     });
     followLog = true;
-    loadState();
-  } catch (e) { alert(e.message); }
+  } catch (e) { toast(e.message); }
 }
 
-$("btn-disconnect").onclick = async () => {
-  try { await api("/api/disconnect", { method: "POST" }); } catch (e) { alert(e.message); }
+$("btn-main").onclick = async () => {
+  const s = await api("/api/state").catch(() => null);
+  if (s?.conn?.running) {
+    try { await api("/api/disconnect", { method: "POST" }); } catch (e) { toast(e.message); }
+    return;
+  }
+  const rows = sortedEntries();
+  if (!rows.length) { openModal("modal-servers"); rescan(); return; }
+  connect(rows[0]); // fastest pinged, or first entry
 };
 
 /* ---------- logs ---------- */
@@ -269,11 +450,9 @@ async function pollLogs() {
     if (d.logs.length) {
       const el = $("log");
       el.textContent += d.logs.map((l) => l.text).join("\n") + "\n";
-      if (followLog) el.scrollTop = el.scrollHeight;
+      if (logsVisible && followLog) el.scrollTop = el.scrollHeight;
     }
-  } catch { /* server restarts reset `since`; recover below */
-    logNext = 0;
-  }
+  } catch { logNext = 0; }
 }
 
 $("log").onscroll = () => {
