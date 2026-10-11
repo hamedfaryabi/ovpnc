@@ -117,6 +117,16 @@ Instead of terminal `sudo`, the GUI asks for root through `pkexec`, so a normal
 desktop password dialog appears when connecting (and again when disconnecting).
 Set `OVPNC_USE_SUDO=1` to fall back to plain sudo, `OVPNC_PORT` to change the port.
 
+### Installable PWA
+
+The GUI is a PWA: it ships a web app manifest, a service worker (app-shell
+caching with offline fallback; the `/api/*` endpoints are never cached), and
+icons (including a maskable one). Open the GUI URL in Chrome/Chromium (or any
+Chromium-based browser — `http://127.0.0.1:7877` is a secure context) and use
+**Install app** to get ovpnc as a standalone windowed app with its own icon.
+Firefox also supports install via the address-bar button. After installing,
+the app keeps working even if the GUI tab is closed (the server keeps running).
+
 ## Install as a desktop app
 
 ```bash

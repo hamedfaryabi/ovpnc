@@ -36,6 +36,15 @@ const OPENVPN_CANDIDATES = [
   "/usr/local/sbin/openvpn",
 ];
 
+/** Static PWA assets: path -> [file relative to src/, content type]. */
+const STATIC_ROUTES = {
+  "/manifest.webmanifest": ["gui/manifest.webmanifest", "application/manifest+json"],
+  "/sw.js": ["gui/sw.js", "text/javascript; charset=utf-8"],
+  "/icon-192.png": ["../assets/icon-192.png", "image/png"],
+  "/icon-512.png": ["../assets/icon-512.png", "image/png"],
+  "/icon-maskable-512.png": ["../assets/icon-maskable-512.png", "image/png"],
+};
+
 function findOpenvpn() {
   for (const p of OPENVPN_CANDIDATES) {
     try {
@@ -219,6 +228,11 @@ const server = http.createServer(async (req, res) => {
     if (req.method === "GET" && (p === "/icon.svg" || p === "/favicon.svg")) {
       res.writeHead(200, { "Content-Type": "image/svg+xml" });
       return res.end(fs.readFileSync(path.join(__dirname, "..", "assets", "icon.svg")));
+    }
+    if (req.method === "GET" && STATIC_ROUTES[p]) {
+      const [rel, type] = STATIC_ROUTES[p];
+      res.writeHead(200, { "Content-Type": type });
+      return res.end(fs.readFileSync(path.join(__dirname, rel)));
     }
 
     if (req.method === "GET" && p === "/api/state") {

@@ -8,9 +8,14 @@ description: How the ovpnc GUI works and how to add a feature end-to-end (shared
 ## Architecture
 
 - `src/gui.js` — `node:http` server on `127.0.0.1:7877` (override with `OVPNC_PORT`).
-  No framework, no dependencies; JSON API + static `index.html`/`icon.svg`.
+  No framework, no dependencies; JSON API + static files (PWA shell: `index.html`,
+  `manifest.webmanifest`, `sw.js`, icons).
 - `src/gui/index.html` — self-contained UI (vanilla JS, dark theme). Polls
   `/api/logs?since=N` every 1.2 s and renders connection state from the same payload.
+  Registers `/sw.js` for PWA installability.
+- `src/gui/sw.js` — app-shell service worker: cache-first for static assets with
+  background revalidation, network-first for navigations, **network-only for
+  `/api/*`**. Bump the `CACHE` version string when the UI shell changes.
 - Root access: openvpn is spawned via **pkexec** (`pkexec /usr/sbin/openvpn ...`)
   so the desktop shows a polkit password dialog. `OVPNC_USE_SUDO=1` switches to sudo
   (terminal-only fallback). Disconnect pkexec-spawns `pkill -f "openvpn --config <tmpdir>"`.

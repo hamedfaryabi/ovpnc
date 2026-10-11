@@ -3,8 +3,11 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#09090b">
 <title>ovpnc — OpenVPN launcher</title>
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/icon-192.png">
+<link rel="manifest" href="/manifest.webmanifest">
 <style>
   /* Tailwind palette: teal = primary, zinc = neutral */
   :root {
@@ -480,6 +483,15 @@ $("btn-clearlog").onclick = async () => {
 /* ---------- boot ---------- */
 loadState();
 setInterval(pollLogs, 1200);
+
+/* PWA: register the app-shell service worker (installable app, offline shell). */
+if ("serviceWorker" in navigator) {
+  window.addEventListener("load", () => {
+    navigator.serviceWorker.register("/sw.js").catch(() => {
+      /* registration is best-effort; the GUI works without it */
+    });
+  });
+}
 </script>
 </body>
 </html>
