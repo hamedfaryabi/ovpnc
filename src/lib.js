@@ -182,3 +182,98 @@ export function secureTempDir() {
   fs.chmodSync(dir, 0o700);
   return dir;
 }
+
+/* ------------------------------------------------------------------ *
+ * Traffic filter (blacklist / whitelist split tunneling)
+ *
+ * Rules are domain wildcards like `*.ir`, `*.google.com`, `*.*:3000`
+ * or plain domains like `yahoo.com` (optionally `yahoo.com:443`).
+ *
+ * Matching semantics (documented in the README):
+ *   - everything is lowercased; scheme, path and trailing dot are stripped
+ *   - a rule may end with `:<port>` to restrict matching to that port
+ *   - a plain domain matches the domain itself and all its subdomains
+ *   - `*` matches any characters, including dots (`*.ir` matches a.b.ir)
+ *   - a leading `*.` also matches the bare base (`*.google.com` matches
+ *     `google.com` itself)
+ * ------------------------------------------------------------------ */
+
+export const FILTER_MODES = ["off", "blacklist", "whitelist"];
+
+/** Escape a string for use inside a RegExp, leaving `*` for wildcard handling. */
+function escapeRe(s) {
+  return s.replace(/[.+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/** Translate a wildcard host pattern (may contain `*`) into a RegExp source. */
+function wildToRe(host) {
+  return host.split("*").map(escapeRe).join(".*");
+}
+
+/** Build the RegExp that decides whether a DNS name matches a rule's host part. */
+export function hostPatternToRegex(host) {
+  if (host === "*") return /^.*$/;
+  if (host.startsWith("*.")) {
+    const rest = host.slice(2);
+    if (rest === "*") return /^(?:.*\.)?.*$/; // `*.*` — any dotted host
+    if (rest.includes("*")) return new RegExp(`^(?:.*\\.)?${wildToRe(rest)}$`);
+    return new RegExp(`^(?:.*\\.)?${escapeRe(rest)}$`); // base + all subdomains
+  }
+  if (host.includes("*")) return new RegExp(`^${wildToRe(host)}$`);
+  return new RegExp(`^(?:.*\\.)?${escapeRe(host)}$`); // plain domain + subdomains
+}
+
+/**
+ * Normalize a raw filter rule into `{ raw, host, port }` (port null = any
+ * port) or `null` if the rule is invalid.
+ */
+export function normalizeRule(raw) {
+  let s = String(raw || "").trim().toLowerCase();
+  if (!s) return null;
+  s = s.replace(/^[a-z][a-z0-9+.-]*:\/\//, ""); // strip scheme
+  s = s.split("/")[0]; // strip path
+  s = s.replace(/\.+$/, ""); // strip trailing dot
+  if (!s) return null;
+
+  let port = null;
+  const pm = s.match(/^(.+):(\d{1,5})$/);
+  if (pm) {
+    const p = Number(pm[2]);
+    if (p < 1 || p > 65535) return null;
+    port = p;
+    s = pm[1].replace(/\.+$/, "");
+    if (!s) return null;
+  }
+
+  // label chars: letters, digits, `_`, `-`, and `*` as the wildcard
+  if (!/^[a-z0-9_*-]+(\.[a-z0-9_*-]+)*$/.test(s)) return null;
+  if (!s.includes("*") && s.length < 2) return null;
+
+  return { raw: port != null ? `${s}:${port}` : s, host: s, port };
+}
+
+/** Compile raw rules into matchers `{ raw, host, port, re }` (invalid rules dropped). */
+export function compileRules(rules) {
+  const out = [];
+  for (const r of rules || []) {
+    const n = normalizeRule(r);
+    if (!n) continue;
+    out.push({ ...n, re: hostPatternToRegex(n.host) });
+  }
+  return out;
+}
+
+/** Read the filter settings out of an app config, normalized and safe. */
+export function getFilterSettings(cfg) {
+  const f = (cfg && cfg.filter) || {};
+  const mode = FILTER_MODES.includes(f.mode) ? f.mode : "off";
+  const rules = Array.isArray(f.rules) ? [...new Set(f.rules.map((r) => normalizeRule(r)?.raw).filter(Boolean))] : [];
+  return { mode, rules };
+}
+
+/** Persist filter settings, preserving every other key of the app config. */
+export function saveFilterSettings(filter) {
+  const cfg = loadAppConfig() || {};
+  cfg.filter = filter;
+  saveAppConfig(cfg);
+}

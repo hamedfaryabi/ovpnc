@@ -14,9 +14,12 @@ There are **two frontends over one shared library** — keep them in feature par
 
 | Layer | File | Role |
 |---|---|---|
-| Library | `src/lib.js` | config load/save, profile scan, remote parsing, config rewrite, TCP ping, temp dirs |
-| CLI | `src/index.js` | `setup`, `list`, `ping`, `connect [--server <host>] [--no-ping]` |
+| Layer | File | Role |
+|---|---|---|
+| Library | `src/lib.js` | config load/save, profile scan, remote parsing, config rewrite, TCP ping, temp dirs, filter rule parsing |
+| CLI | `src/index.js` | `setup`, `list`, `ping`, `connect [--server <host>] [--no-ping]`, `filter` |
 | GUI | `src/gui.js` | localhost HTTP API + serves `src/gui/index.html`; same abilities as CLI |
+| Root helper | `src/route-helper.js` | DNS forwarder + ipset/iptables policy routing for the black/whitelist feature (run as root via sudo/pkexec) |
 | Assets / desktop | `assets/`, `scripts/install-desktop.sh` | logo (SVG/PNG), `.desktop` entry install |
 
 ## Commands
@@ -25,6 +28,7 @@ There are **two frontends over one shared library** — keep them in feature par
 bun install                          # install deps (only `prompts`)
 bun src/index.js                     # CLI help
 bun src/index.js list|ping|connect   # CLI actions
+bun src/index.js filter              # traffic filter status/management
 OVPNC_PORT=7877 bun src/gui.js       # GUI (binds 127.0.0.1 only)
 bash scripts/install-desktop.sh      # install desktop entry + icons
 ```

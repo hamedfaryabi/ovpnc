@@ -23,7 +23,14 @@ import {
   buildConfigForServer,
   pingAll,
   secureTempDir,
+  FILTER_MODES,
+  normalizeRule,
+  getFilterSettings,
+  saveFilterSettings,
 } from "./lib.js";
+import { fileURLToPath } from "node:url";
+
+const HELPER_PATH = fileURLToPath(new URL("./route-helper.js", import.meta.url));
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.OVPNC_PORT || 7877);
@@ -68,6 +75,7 @@ const state = {
   startedAt: null,
   exitCode: null,
   tmpDir: null,
+  helper: null,
   logs: [],
 };
 
@@ -101,6 +109,7 @@ function cleanup() {
   }
   state.proc = null;
   state.pid = null;
+  state.helper = null;
   state.running = false;
   state.connected = false;
   state.tmpDir = null;
@@ -133,11 +142,35 @@ function startOpenvpn(cfg, entry) {
   const launcher = process.env.OVPNC_USE_SUDO === "1" ? "sudo" : "pkexec";
   const args = [openvpnPath, "--config", configPath, "--auth-user-pass", authPath];
 
+  // Traffic filter: in whitelist mode the default route must stay physical,
+  // so ignore any pushed redirect-gateway; only rule traffic hits the tunnel.
+  const filter = getFilterSettings(cfg);
+  const filterActive = filter.mode !== "off" && filter.rules.length > 0;
+  if (filterActive && filter.mode === "whitelist") {
+    args.push("--pull-filter", "ignore", "redirect-gateway");
+  }
+
   log(`Launching openvpn for ${entry.host}:${entry.port} (${entry.name}) via ${launcher} ...`);
+  if (filterActive) log(`Traffic filter: ${filter.mode} (${filter.rules.length} rule(s)) — a second root dialog may appear.`);
 
   const child = spawn(launcher, args, { stdio: ["ignore", "pipe", "pipe"] });
   state.proc = child;
   state.pid = child.pid;
+
+  if (filterActive) {
+    const rulesPath = path.join(state.tmpDir, "rules.json");
+    fs.writeFileSync(rulesPath, JSON.stringify({ mode: filter.mode, rules: filter.rules }), { mode: 0o600 });
+    const helperChild = spawn(launcher, [process.execPath, HELPER_PATH, "run", "--mode", filter.mode, "--rules", rulesPath], {
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    state.helper = helperChild;
+    for (const stream of [helperChild.stdout, helperChild.stderr]) {
+      if (!stream) continue;
+      const rl = readline.createInterface({ input: stream });
+      rl.on("line", (line) => log(line));
+    }
+    helperChild.on("error", (err) => log(`✖ route helper failed: ${err.message} (connection continues without filtering)`));
+  }
 
   const pipe = (stream) => {
     if (!stream) return;
@@ -168,9 +201,11 @@ function disconnect() {
   if (!state.running || !state.proc) return { ok: false, error: "not running" };
   const useSudo = process.env.OVPNC_USE_SUDO === "1";
   const launcher = useSudo ? "sudo" : "pkexec";
+  // Kill openvpn AND the route helper in one root dialog.
+  const shellCmd = `pkill -f "openvpn --config ${state.tmpDir}/client.ovpn"; pkill -f "route-helper.js"; true`;
   const args = useSudo
-    ? ["/usr/bin/pkill", "-f", `openvpn --config ${state.tmpDir}/client.ovpn`]
-    : ["--disable-internal-agent", "/usr/bin/pkill", "-f", `openvpn --config ${state.tmpDir}/client.ovpn`];
+    ? ["/bin/sh", "-c", shellCmd]
+    : ["--disable-internal-agent", "/bin/sh", "-c", shellCmd];
   log("Stopping openvpn (root privileges required — another password dialog may appear)...");
   const killer = spawn(launcher, args, { stdio: "ignore" });
   killer.on("error", (err) => log(`✖ Failed to stop openvpn: ${err.message}`));
@@ -244,7 +279,33 @@ const server = http.createServer(async (req, res) => {
           ? { profilesDir: cfg.profilesDir, username: cfg.username, hasPassword: Boolean(cfg.password) }
           : null,
         conn: connectionSummary(),
+        filter: cfg ? getFilterSettings(cfg) : { mode: "off", rules: [] },
       });
+    }
+
+    if (req.method === "GET" && p === "/api/filter") {
+      const cfg = loadAppConfig();
+      return send(200, cfg ? getFilterSettings(cfg) : { mode: "off", rules: [] });
+    }
+
+    if (req.method === "POST" && p === "/api/filter") {
+      const body = await readBody(req);
+      if (!FILTER_MODES.includes(body.mode)) {
+        return send(400, { error: `mode must be one of: ${FILTER_MODES.join(", ")}` });
+      }
+      const seen = new Set();
+      const rules = [];
+      for (const raw of Array.isArray(body.rules) ? body.rules : []) {
+        const norm = normalizeRule(raw);
+        if (!norm) return send(400, { error: `Invalid rule: "${raw}"` });
+        if (!seen.has(norm.raw)) {
+          seen.add(norm.raw);
+          rules.push(norm.raw);
+        }
+      }
+      saveFilterSettings({ mode: body.mode, rules });
+      log(`Filter settings saved: mode=${body.mode}, ${rules.length} rule(s).`);
+      return send(200, { ok: true, filter: { mode: body.mode, rules } });
     }
 
     if (req.method === "POST" && p === "/api/config") {

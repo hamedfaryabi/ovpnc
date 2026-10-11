@@ -161,6 +161,28 @@
     font: 11.5px/1.45 ui-monospace, "JetBrains Mono", monospace; color: var(--zinc-300);
   }
   .hint { color: var(--zinc-400); font-size: 11.5px; }
+  .hint code { background: var(--zinc-900); padding: 1px 5px; border-radius: 5px; }
+
+  /* ---------- filter (black/whitelist) ---------- */
+  .seg { display: flex; gap: 6px; }
+  .seg-btn {
+    flex: 1; padding: 10px 0; border-radius: 12px; cursor: pointer; font: 600 13px system-ui, sans-serif;
+    background: var(--zinc-950); border: 1px solid var(--zinc-700); color: var(--zinc-400);
+  }
+  .seg-btn.active { border-color: var(--teal-500); color: var(--teal-300); background: color-mix(in srgb, var(--teal-500) 10%, var(--zinc-950)); }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .chips:empty { display: none; }
+  .chip {
+    display: inline-flex; align-items: center; gap: 6px; padding: 4px 6px 4px 10px;
+    background: var(--zinc-900); border: 1px solid var(--zinc-700); border-radius: 999px;
+    font: 600 12px ui-monospace, monospace; color: var(--teal-300);
+  }
+  .chip button {
+    border: none; background: var(--zinc-800); color: var(--zinc-300); cursor: pointer;
+    width: 18px; height: 18px; border-radius: 50%; font-size: 11px; line-height: 1; padding: 0;
+  }
+  .chip button:hover { background: var(--zinc-700); color: var(--zinc-100); }
+  #filter-input { flex: 1; }
 
   /* ---------- toast ---------- */
   #toast {
@@ -225,6 +247,7 @@
       </div>
       <div class="tabs">
         <button class="tab active" data-tab="setup">Setup</button>
+        <button class="tab" data-tab="filter">Filter</button>
         <button class="tab" data-tab="logs">Logs</button>
       </div>
       <div class="sheet-body">
@@ -242,6 +265,24 @@
             <button id="btn-save" class="btn-sm primary">Save settings</button>
             <span id="setup-msg" class="msg"></span>
           </div>
+        </div>
+        <div id="tab-filter" hidden>
+          <div class="seg" id="filter-modes">
+            <button class="seg-btn" data-mode="off">Off</button>
+            <button class="seg-btn" data-mode="blacklist">Blacklist</button>
+            <button class="seg-btn" data-mode="whitelist">Whitelist</button>
+          </div>
+          <div class="hint" style="margin:8px 0 10px">
+            <b>Blacklist:</b> matching sites bypass the VPN. <b>Whitelist:</b> ONLY matching
+            sites go through the VPN. Wildcards like <code>*.ir</code>, <code>*.google.com</code>,
+            <code>*.*:3000</code>; a plain domain (<code>yahoo.com</code>) covers its subdomains too.
+          </div>
+          <div id="filter-rules" class="chips"></div>
+          <div style="display:flex;gap:8px;margin-top:10px">
+            <input id="filter-input" placeholder="e.g. *.ir  or  *.*:3000" autocomplete="off" style="margin-top:0">
+            <button id="btn-filter-add" class="btn-sm primary">Add</button>
+          </div>
+          <span id="filter-msg" class="msg"></span>
         </div>
         <div id="tab-logs" hidden>
           <pre id="log"></pre>
@@ -301,12 +342,65 @@ $("btn-settings").onclick = () => openModal("modal-settings");
 for (const t of document.querySelectorAll(".tab")) {
   t.onclick = () => {
     for (const o of document.querySelectorAll(".tab")) o.classList.toggle("active", o === t);
-    $("tab-setup").hidden = t.dataset.tab !== "setup";
-    $("tab-logs").hidden = t.dataset.tab !== "logs";
+    for (const id of ["setup", "filter", "logs"]) $(`tab-${id}`).hidden = t.dataset.tab !== id;
     logsVisible = t.dataset.tab === "logs";
     if (logsVisible) { followLog = true; $("log").scrollTop = $("log").scrollHeight; }
+    if (t.dataset.tab === "filter") loadFilter();
   };
 }
+
+/* ---------- filter (blacklist / whitelist) ---------- */
+let filterState = { mode: "off", rules: [] };
+
+function renderFilter() {
+  for (const b of document.querySelectorAll("#filter-modes .seg-btn")) {
+    b.classList.toggle("active", b.dataset.mode === filterState.mode);
+  }
+  $("filter-rules").innerHTML = filterState.rules
+    .map((r) => `<span class="chip">${r}<button data-rule="${r}" title="remove">✕</button></span>`)
+    .join("");
+  for (const b of document.querySelectorAll("#filter-rules button")) {
+    b.onclick = () => saveFilter({ ...filterState, rules: filterState.rules.filter((r) => r !== b.dataset.rule) });
+  }
+}
+
+async function loadFilter() {
+  try {
+    filterState = await api("/api/filter");
+    renderFilter();
+  } catch { /* keep last state */ }
+}
+
+async function saveFilter(next) {
+  const msg = $("filter-msg");
+  try {
+    const d = await api("/api/filter", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(next),
+    });
+    filterState = d.filter;
+    renderFilter();
+    msg.textContent = "✔ Saved"; msg.className = "msg ok";
+    setTimeout(() => (msg.textContent = ""), 2000);
+  } catch (e) {
+    msg.textContent = `✖ ${e.message}`; msg.className = "msg err";
+    loadFilter();
+  }
+}
+
+for (const b of document.querySelectorAll("#filter-modes .seg-btn")) {
+  b.onclick = () => saveFilter({ ...filterState, mode: b.dataset.mode });
+}
+$("btn-filter-add").onclick = () => {
+  const v = $("filter-input").value.trim();
+  if (!v) return;
+  $("filter-input").value = "";
+  const next = { ...filterState, rules: [...filterState.rules, v] };
+  if (filterState.mode === "off") next.mode = "blacklist"; // adding a rule implies filtering
+  saveFilter(next);
+};
+$("filter-input").addEventListener("keydown", (e) => { if (e.key === "Enter") $("btn-filter-add").click(); });
 
 /* ---------- status ---------- */
 function renderConn(conn) {
@@ -482,6 +576,7 @@ $("btn-clearlog").onclick = async () => {
 
 /* ---------- boot ---------- */
 loadState();
+loadFilter();
 setInterval(pollLogs, 1200);
 
 /* PWA: register the app-shell service worker (installable app, offline shell). */

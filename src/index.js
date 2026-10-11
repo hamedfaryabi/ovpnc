@@ -12,7 +12,14 @@ import {
   buildConfigForServer,
   pingAll,
   secureTempDir,
+  FILTER_MODES,
+  normalizeRule,
+  getFilterSettings,
+  saveFilterSettings,
 } from "./lib.js";
+import { fileURLToPath } from "node:url";
+
+const HELPER_PATH = fileURLToPath(new URL("./route-helper.js", import.meta.url));
 
 function fail(msg) {
   console.error(`\x1b[31m✖ ${msg}\x1b[0m`);
@@ -202,12 +209,22 @@ async function cmdConnect(args) {
     }
   };
 
+  const openvpnArgs = ["openvpn", "--config", configPath, "--auth-user-pass", authPath];
+  // In whitelist mode the default route must stay physical (only rule
+  // traffic is routed into the tunnel), so ignore pushed redirect-gateway.
+  const filter = filterForConnect(cfg);
+  if (filter.mode === "whitelist" && filter.active) {
+    openvpnArgs.push("--pull-filter", "ignore", "redirect-gateway");
+  }
+
   console.log(`\nConnecting to ${chosen.host}:${chosen.port} using ${chosen.name} ...`);
   console.log("(You'll likely be asked for your sudo password next — that's separate from the VPN password.)\n");
 
-  const child = spawn("sudo", ["openvpn", "--config", configPath, "--auth-user-pass", authPath], {
+  const child = spawn("sudo", openvpnArgs, {
     stdio: "inherit",
   });
+
+  if (filter.active) startRouteHelper(filter, tmpDir);
 
   const forwardSignal = (sig) => () => child.kill(sig);
   process.on("SIGINT", forwardSignal("SIGINT"));
@@ -222,6 +239,75 @@ async function cmdConnect(args) {
     cleanup();
     fail(`Failed to launch openvpn: ${err.message}`);
   });
+}
+
+async function cmdFilter(args) {
+  const [sub, ...rest] = args;
+  const current = getFilterSettings(loadAppConfig());
+
+  if (!sub || sub === "status") {
+    console.log(`Traffic filter mode: ${current.mode}`);
+    if (current.rules.length === 0) {
+      console.log("Rules: (none)");
+    } else {
+      console.log("Rules:");
+      current.rules.forEach((r, i) => console.log(`  ${i + 1}. ${r}`));
+    }
+    console.log(
+      `\n  off        — no filtering, everything goes through the VPN`
+    );
+    if (current.mode === "blacklist") {
+      console.log("  blacklist  — rule traffic BYPASSES the VPN (split tunnel)");
+    } else if (current.mode === "whitelist") {
+      console.log("  whitelist  — ONLY rule traffic goes through the VPN (split tunnel)");
+    }
+    console.log("\nChange with: ovpnc filter mode off|blacklist|whitelist");
+    console.log("Add/remove with: ovpnc filter add <rule>… | ovpnc filter rm <rule>…");
+    return;
+  }
+
+  if (sub === "mode") {
+    const mode = rest[0];
+    if (!FILTER_MODES.includes(mode)) {
+      fail(`Unknown mode "${mode || ""}". Use one of: ${FILTER_MODES.join(", ")}`);
+    }
+    saveFilterSettings({ ...current, mode });
+    console.log(`\x1b[32m✔ Filter mode set to ${mode}\x1b[0m`);
+    if (mode !== "off" && current.rules.length === 0) {
+      console.log("\x1b[33m⚠ No rules yet — add some: ovpnc filter add *.ir yahoo.com\x1b[0m");
+    }
+    return;
+  }
+
+  if (sub === "add" || sub === "rm" || sub === "remove") {
+    if (rest.length === 0) fail(`Give at least one rule, e.g. ovpnc filter ${sub} *.ir`);
+    const set = new Set(current.rules);
+    for (const raw of rest) {
+      const norm = normalizeRule(raw);
+      if (!norm) fail(`Invalid rule: "${raw}" (examples: *.ir, *.google.com, *.*:3000, yahoo.com:443)`);
+      if (sub === "add") set.add(norm.raw);
+      else set.delete(norm.raw);
+    }
+    const rules = [...set];
+    saveFilterSettings({ mode: current.mode === "off" && rules.length ? "blacklist" : current.mode, rules });
+    console.log(`\x1b[32m✔ Rules updated (${rules.length} total)\x1b[0m`);
+    return;
+  }
+
+  if (sub === "clear") {
+    saveFilterSettings({ ...current, rules: [] });
+    console.log("\x1b[32m✔ All filter rules removed\x1b[0m");
+    return;
+  }
+
+  if (sub === "cleanup") {
+    console.log("Restoring DNS + routing (sudo password may be asked)…");
+    const child = spawn("sudo", [process.execPath, HELPER_PATH, "cleanup"], { stdio: "inherit" });
+    child.on("exit", (code) => process.exit(code ?? 0));
+    return;
+  }
+
+  fail(`Unknown filter command "${sub}". Use: status, mode, add, rm, clear, cleanup`);
 }
 
 async function main() {
@@ -240,6 +326,9 @@ async function main() {
     case "connect":
       await cmdConnect(args);
       break;
+    case "filter":
+      await cmdFilter(args);
+      break;
     default:
       console.log(`ovpnc — local .ovpn files, fastest server, zero prompts
 
@@ -252,6 +341,12 @@ Usage:
   ovpnc connect           Ping all servers, pick one from the sorted list, and connect
   ovpnc connect --server <host>   Skip selection, connect to a specific host
   ovpnc connect --no-ping         Skip the latency test before selecting
+  ovpnc filter            Show traffic filter (blacklist/whitelist) status
+  ovpnc filter mode off|blacklist|whitelist
+  ovpnc filter add <rule>…    e.g. *.ir  *.google.com  *.*:3000  yahoo.com
+  ovpnc filter rm <rule>…     Remove rule(s)
+  ovpnc filter clear          Remove all rules
+  ovpnc filter cleanup        Force-restore DNS/routing after a crash
 `);
   }
 }

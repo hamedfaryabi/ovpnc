@@ -56,7 +56,60 @@ Asks for:
 This is saved to `~/.config/ovpnc/config.json` (permissions `600`, so only
 you can read it).
 
-## Usage
+## Traffic filter (blacklist / whitelist)
+
+`ovpnc` can split-tunnel your traffic by domain wildcards while the VPN is up:
+
+- **off** — no filtering, everything goes through the VPN (default).
+- **blacklist** — matching sites **bypass** the VPN (e.g. keep local banking
+  sites out of the tunnel).
+- **whitelist** — **only** matching sites go through the VPN; everything else
+  uses your normal connection.
+
+```bash
+ovpnc filter                       # show mode + rules
+ovpnc filter mode blacklist        # off | blacklist | whitelist
+ovpnc filter add *.ir yahoo.com    # add rule(s)
+ovpnc filter rm *.ir               # remove rule(s)
+ovpnc filter clear                 # remove all rules
+ovpnc filter cleanup               # force-restore DNS/routing after a crash
+```
+
+Rule syntax:
+
+| Rule | Meaning |
+|---|---|
+| `yahoo.com` | `yahoo.com` and every subdomain (`mail.yahoo.com`) |
+| `*.ir` | every domain under `.ir` |
+| `*.google.com` | `google.com` and its subdomains |
+| `*.*:3000` | any host on port 3000 |
+| `yahoo.com:443` | only yahoo.com traffic on port 443 |
+
+### How it works
+
+Domain rules can't be plain IP routes, so while connected with filtering on,
+ovpnc launches a small **root helper** (`src/route-helper.js`, pure Node
+stdlib) next to `openvpn`:
+
+1. It temporarily takes over `/etc/resolv.conf` (backed up and restored
+   automatically) and runs a DNS forwarder on `127.0.0.1:53`.
+2. Every DNS answer whose name matches a rule is pushed into `ipset` sets
+   (`ovpnc_ips`, and `ovpnc_ports` for port rules like `*.*:3000`).
+3. Those sets are firewall-marked and routed by policy: in **blacklist** mode
+   marked IPs exit via your original gateway; in **whitelist** mode openvpn is
+   started with `--pull-filter ignore redirect-gateway` (default route stays
+   physical) and marked IPs are routed through the tun device.
+4. A watchdog restores DNS + routing as soon as openvpn exits — even if the
+   helper is killed, `ovpnc filter cleanup` restores everything.
+
+Requirements: `sudo dnf install ipset iptables-nft` (in addition to openvpn).
+
+Known limitations: DNS queries are resolved through your normal (pre-VPN)
+resolvers, so domains served only inside the VPN network won't resolve while
+filtering is on. DNS-over-TCP and DoH bypass the watcher. On systems where
+another service aggressively rewrites `/etc/resolv.conf` (e.g. systemd-resolved
+regenerating it), the takeover is best-effort.
+
 
 ```bash
 ovpnc list              # scan folder, print every server from every file
