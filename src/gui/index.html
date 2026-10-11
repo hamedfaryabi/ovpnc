@@ -19,9 +19,21 @@
   body {
     margin: 0; background: var(--zinc-950); color: var(--zinc-100);
     font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+    display: flex; align-items: center; justify-content: center; padding: 24px 16px;
   }
-  #app { max-width: 26rem; margin: 0 auto; min-height: 100dvh; display: flex; flex-direction: column;
-    background: var(--zinc-950); border-left: 1px solid var(--zinc-800); border-right: 1px solid var(--zinc-800); }
+  #app {
+    width: 100%; max-width: 26rem;
+    height: min(880px, 100dvh - 48px);
+    display: flex; flex-direction: column;
+    background: var(--zinc-950);
+    border: 1px solid var(--zinc-800); border-radius: 24px; overflow: hidden;
+    box-shadow: 0 24px 64px rgb(0 0 0 / .5);
+  }
+  /* Full-bleed on real phones / short screens */
+  @media (max-width: 30rem), (max-height: 700px) {
+    body { padding: 0; }
+    #app { height: 100dvh; border: none; border-radius: 0; box-shadow: none; }
+  }
 
   /* ---------- header ---------- */
   header {
@@ -45,7 +57,7 @@
   @keyframes pulse { 50% { opacity: .35; } }
 
   /* ---------- main ---------- */
-  main { flex: 1; display: flex; flex-direction: column; gap: 14px; padding: 20px 16px 28px; }
+  main { flex: 1; display: flex; flex-direction: column; gap: 14px; padding: 20px 16px 28px; overflow-y: auto; }
   .connect-card {
     background: var(--zinc-900); border: 1px solid var(--zinc-800); border-radius: 20px;
     padding: 22px 18px; display: flex; flex-direction: column; align-items: center; gap: 18px;
@@ -77,17 +89,18 @@
     font-size: 11px; font-weight: 700; padding: 1px 8px;
   }
 
-  /* ---------- modals (bottom sheets) ---------- */
-  .modal { position: fixed; inset: 0; z-index: 40; display: flex; align-items: flex-end; justify-content: center; }
+  /* ---------- modals (centered dialogs over the app) ---------- */
+  .modal { position: fixed; inset: 0; z-index: 40; display: flex; align-items: center; justify-content: center; }
   .modal[hidden] { display: none; }
   .backdrop { position: absolute; inset: 0; background: rgb(9 9 11 / .72); }
   .sheet {
-    position: relative; width: 100%; max-width: 26rem; max-height: 86dvh;
-    background: var(--zinc-900); border: 1px solid var(--zinc-800); border-bottom: none;
-    border-radius: 22px 22px 0 0; display: flex; flex-direction: column;
-    animation: up .18s ease-out;
+    position: relative; width: 100%; max-width: 24rem; max-height: min(80dvh, 640px);
+    background: var(--zinc-900); border: 1px solid var(--zinc-800);
+    border-radius: 22px; display: flex; flex-direction: column;
+    box-shadow: 0 24px 64px rgb(0 0 0 / .55);
+    animation: pop .16s ease-out;
   }
-  @keyframes up { from { transform: translateY(24px); opacity: .4; } }
+  @keyframes pop { from { transform: translateY(16px) scale(.98); opacity: .4; } }
   .sheet-head {
     display: flex; align-items: center; gap: 8px; padding: 14px 16px; border-bottom: 1px solid var(--zinc-800);
   }
