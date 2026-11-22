@@ -16,6 +16,12 @@ import {
   normalizeRule,
   getFilterSettings,
   saveFilterSettings,
+  checkGoogle,
+  loadGoogleChecks,
+  saveGoogleChecks,
+  recordGoogleCheck,
+  googleKey,
+  GOOGLE_CACHE_TTL_MS,
 } from "./lib.js";
 import { fileURLToPath } from "node:url";
 
@@ -241,6 +247,71 @@ async function cmdConnect(args) {
   });
 }
 
+function fmtAgo(ts) {
+  const s = Math.max(0, Math.round((Date.now() - ts) / 1000));
+  if (s < 60) return "just now";
+  if (s < 3600) return `${Math.round(s / 60)} min ago`;
+  if (s < 86400) return `${Math.round(s / 3600)} h ago`;
+  return `${Math.round(s / 86400)} d ago`;
+}
+
+const VERDICT_TEXT = {
+  pass: "\x1b[32mPASS\x1b[0m  — Google treats this exit as non-Iranian",
+  geo: "\x1b[33mGEO\x1b[0m   — Google sees an Iranian exit IP",
+  fail: "\x1b[31mFAIL\x1b[0m  — Google is unreachable or refuses this region",
+};
+
+/**
+ * `ovpnc google` — probe Google through the *live* tunnel (run it in a second
+ * terminal while `ovpnc connect` runs). Google judges by exit IP, so there is
+ * no way to know this without a connection. `--server host:port` remembers
+ * the verdict so the GUI can show a badge for that profile.
+ */
+async function cmdGoogle(args) {
+  if (args.includes("--list")) {
+    const checks = loadGoogleChecks();
+    const keys = Object.keys(checks);
+    if (keys.length === 0) {
+      console.log("No remembered Google checks yet — connect, then run `ovpnc google --server host:port`.");
+      return;
+    }
+    console.log("Remembered Google checks (from ~/.config/ovpnc/google-checks.json):\n");
+    for (const key of keys.sort()) {
+      const c = checks[key];
+      const stale = Date.now() - (c.checkedAt || 0) > GOOGLE_CACHE_TTL_MS ? " \x1b[33m(stale)\x1b[0m" : "";
+      console.log(`  ${key.padEnd(30)} ${(c.verdict || "?").toUpperCase().padEnd(5)} ${c.detail || ""}  [${fmtAgo(c.checkedAt)}]${stale}`);
+    }
+    return;
+  }
+
+  if (args.includes("--clear")) {
+    saveGoogleChecks({});
+    console.log("\x1b[32m✔ Forgot all remembered Google checks\x1b[0m");
+    return;
+  }
+
+  const serverIdx = args.indexOf("--server");
+  const serverArg = serverIdx !== -1 ? args[serverIdx + 1] : null;
+
+  console.log("Probing Google through the current connection (needs an active VPN)…");
+  const result = await checkGoogle();
+  console.log(`\n  ${VERDICT_TEXT[result.verdict] || result.verdict}`);
+  console.log(`  ${result.detail}\n`);
+  result.reasons.forEach((r) => console.log(`  · ${r}`));
+  console.log("");
+
+  if (serverArg) {
+    const i = serverArg.lastIndexOf(":");
+    const host = i > 0 ? serverArg.slice(0, i) : serverArg;
+    const port = i > 0 ? Number(serverArg.slice(i + 1)) : 443;
+    if (!host || !Number.isFinite(port)) fail(`Invalid --server "${serverArg}" (expected host:port)`);
+    recordGoogleCheck(host, port, result);
+    console.log(`\x1b[32m✔ Remembered for ${googleKey(host, port)} — the GUI will badge it\x1b[0m`);
+  } else {
+    console.log("Tip: add --server <host:port> to remember this result for the GUI badge.");
+  }
+}
+
 async function cmdFilter(args) {
   const [sub, ...rest] = args;
   const current = getFilterSettings(loadAppConfig());
@@ -329,6 +400,9 @@ async function main() {
     case "filter":
       await cmdFilter(args);
       break;
+    case "google":
+      await cmdGoogle(args);
+      break;
     default:
       console.log(`ovpnc — local .ovpn files, fastest server, zero prompts
 
@@ -347,6 +421,10 @@ Usage:
   ovpnc filter rm <rule>…     Remove rule(s)
   ovpnc filter clear          Remove all rules
   ovpnc filter cleanup        Force-restore DNS/routing after a crash
+  ovpnc google                Probe Google through the live tunnel (run while connected)
+  ovpnc google --server h:p   Probe Google and remember the verdict for that server
+  ovpnc google --list         Show remembered Google verdicts (the GUI badges)
+  ovpnc google --clear        Forget all remembered Google verdicts
 `);
   }
 }

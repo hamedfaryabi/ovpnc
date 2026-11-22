@@ -2,9 +2,11 @@ import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import net from "node:net";
+import https from "node:https";
 
 export const CONFIG_DIR = path.join(os.homedir(), ".config", "ovpnc");
 export const APP_CONFIG_FILE = path.join(CONFIG_DIR, "config.json");
+export const GOOGLE_CACHE_FILE = path.join(CONFIG_DIR, "google-checks.json");
 
 /** Load saved app config ({ profilesDir, username, password }), or null if not set up yet. */
 export function loadAppConfig() {
@@ -277,3 +279,244 @@ export function saveFilterSettings(filter) {
   cfg.filter = filter;
   saveAppConfig(cfg);
 }
+
+/* ------------------------------------------------------------------ *
+ * Google eligibility check
+ *
+ * Google decides what you get to see from your **exit IP**, so this can
+ * only be measured from inside a tunnel. `checkGoogle()` is therefore
+ * called after a connection is up and the verdict is cached per
+ * `host:port` so the GUI can badge every profile it has already seen.
+ *
+ * Verdicts:
+ *   pass — Google answers normally and the exit IP is not in Iran
+ *   geo  — Google answers, but the exit IP is Iranian (Google knows)
+ *   fail — Google unreachable, or it serves its "unusual traffic" block
+ *          or a "not available in your country" sanctions page
+ * ------------------------------------------------------------------ */
+
+export const GOOGLE_VERDICTS = ["pass", "geo", "fail"];
+/** A cached badge is considered stale after a week. */
+export const GOOGLE_CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+/** Drop cached checks older than this when writing. */
+const GOOGLE_CACHE_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
+
+const BROWSER_UA =
+  "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36";
+
+/** Markers Google/Play use when they refuse a region or an "abusive" IP. */
+const GOOGLE_BLOCK_MARKERS = [
+  /\/sorry\/index/i,
+  /detected unusual traffic/i,
+  /unusual traffic from your computer network/i,
+  /is(?:n't| not) available in your country/i,
+  /has not been made available in your country/i,
+];
+
+/**
+ * One HTTPS GET with a hard timeout. Redirects are NOT followed so the
+ * caller can inspect `Location` (Google bounces blocked clients to /sorry/).
+ * Resolves `{ ok, status, location, body, error }` and never rejects.
+ */
+export function httpsGet(url, { timeoutMs = 8000, maxBytes = 96 * 1024, headers = {} } = {}) {
+  return new Promise((resolve) => {
+    let settled = false;
+    let req = null;
+
+    const finish = (result) => {
+      if (settled) return;
+      settled = true;
+      try {
+        req?.destroy();
+      } catch {
+        /* already gone */
+      }
+      resolve(result);
+    };
+
+    try {
+      req = https.request(
+        url,
+        {
+          method: "GET",
+          timeout: timeoutMs,
+          headers: { "user-agent": BROWSER_UA, "accept-language": "en-US,en;q=0.9", ...headers },
+        },
+        (res) => {
+          const chunks = [];
+          let size = 0;
+          res.on("data", (chunk) => {
+            if (size >= maxBytes) return;
+            chunks.push(chunk);
+            size += chunk.length;
+          });
+          res.on("end", () =>
+            finish({
+              ok: true,
+              status: res.statusCode,
+              location: res.headers.location || null,
+              body: Buffer.concat(chunks).toString("utf8").slice(0, maxBytes),
+            })
+          );
+          res.on("error", (err) => finish({ ok: false, status: null, error: err.code || err.message }));
+        }
+      );
+    } catch (err) {
+      return finish({ ok: false, status: null, error: err.code || err.message });
+    }
+
+    req.on("timeout", () => finish({ ok: false, status: null, error: "timeout" }));
+    req.on("error", (err) => finish({ ok: false, status: null, error: err.code || err.message }));
+    req.end();
+  });
+}
+
+/** True when a response is a Google block/challenge/sanctions page. */
+function isGoogleBlock(res) {
+  if (!res || !res.ok) return false;
+  if (res.status === 429) return true;
+  const text = `${res.location || ""}\n${res.body || ""}`;
+  return GOOGLE_BLOCK_MARKERS.some((re) => re.test(text));
+}
+
+/** Ask a third party what country our exit IP is in (ipinfo, then Cloudflare). */
+async function probeExitGeo(timeoutMs) {
+  const info = await httpsGet("https://ipinfo.io/json", { timeoutMs, maxBytes: 8192 });
+  if (info.ok && info.status === 200) {
+    try {
+      const j = JSON.parse(info.body);
+      if (j.country) {
+        return { country: String(j.country).toUpperCase(), ip: j.ip || null, source: "ipinfo.io" };
+      }
+    } catch {
+      /* fall through to Cloudflare */
+    }
+  }
+  const cf = await httpsGet("https://www.cloudflare.com/cdn-cgi/trace", { timeoutMs, maxBytes: 8192 });
+  if (cf.ok && cf.status === 200) {
+    const fields = {};
+    for (const line of cf.body.split("\n")) {
+      const i = line.indexOf("=");
+      if (i > 0) fields[line.slice(0, i).trim()] = line.slice(i + 1).trim();
+    }
+    if (fields.loc) return { country: fields.loc.toUpperCase(), ip: fields.ip || null, source: "cloudflare.com" };
+  }
+  return { country: null, ip: null, source: null, error: info.error || cf.error || "no geo answer" };
+}
+
+/**
+ * Run the Google probes through the *current* connection and return a
+ * verdict: `{ verdict, country, ip, detail, reasons, ms, checkedAt }`.
+ * Never throws — network failures become a `fail` verdict.
+ */
+export async function checkGoogle({ timeoutMs = 8000 } = {}) {
+  const started = Date.now();
+  const [geo, gen204, search, play] = await Promise.all([
+    probeExitGeo(timeoutMs),
+    httpsGet("https://www.google.com/generate_204", { timeoutMs, maxBytes: 4096 }),
+    httpsGet("https://www.google.com/search?q=weather&hl=en&gl=us&pws=0", {
+      timeoutMs,
+      maxBytes: 128 * 1024,
+    }),
+    httpsGet("https://play.google.com/store/apps/details?id=com.google.android.apps.youtube.music&hl=en&gl=US", {
+      timeoutMs,
+      maxBytes: 128 * 1024,
+    }),
+  ]);
+
+  const reasons = [];
+  const googleReachable = gen204.ok || search.ok || play.ok;
+  const searchBlocked = isGoogleBlock(search);
+  const playBlocked = isGoogleBlock(play);
+  const genBlocked = isGoogleBlock(gen204);
+
+  reasons.push(
+    gen204.ok
+      ? `google.com/generate_204 → ${gen204.status ?? "?"}`
+      : `google.com unreachable (${gen204.error})`
+  );
+  if (search.ok) reasons.push(`google.com/search → ${search.status ?? "?"}${searchBlocked ? " (blocked page)" : ""}`);
+  else reasons.push(`google.com/search → ${search.error}`);
+  if (play.ok) reasons.push(`play.google.com → ${play.status ?? "?"}${playBlocked ? " (region refused)" : ""}`);
+  else reasons.push(`play.google.com → ${play.error}`);
+
+  let verdict;
+  if (playBlocked) {
+    verdict = "fail";
+    reasons.unshift("Google refuses its services for this region");
+  } else if (searchBlocked || genBlocked) {
+    verdict = "fail";
+    reasons.unshift('Google shows its "unusual traffic" block for this IP');
+  } else if (!googleReachable) {
+    verdict = "fail";
+    reasons.unshift("Google is not reachable through this connection");
+  } else if (geo.country === "IR") {
+    verdict = "geo";
+    reasons.unshift(`exit IP ${geo.ip || "?"} is in Iran — Google can tell`);
+  } else {
+    verdict = "pass";
+    reasons.unshift(`Google answers normally — exit ${geo.country || "unknown"}`);
+  }
+
+  const detail =
+    verdict === "pass"
+      ? `Google OK${geo.country ? ` — exit ${geo.country}` : ""}`
+      : verdict === "geo"
+        ? `Google sees an Iranian IP${geo.ip ? ` (${geo.ip})` : ""}`
+        : reasons[0];
+
+  return {
+    verdict,
+    country: geo.country,
+    ip: geo.ip,
+    geoSource: geo.source,
+    detail,
+    reasons,
+    ms: Date.now() - started,
+    checkedAt: Date.now(),
+  };
+}
+
+/** Cache key for a server entry. */
+export function googleKey(host, port) {
+  return `${host}:${port}`;
+}
+
+/** Read the remembered per-server verdicts (`{"host:port": result}`). */
+export function loadGoogleChecks() {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(GOOGLE_CACHE_FILE, "utf8"));
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+/** Write the remembered verdicts (0600, under ~/.config/ovpnc). */
+export function saveGoogleChecks(map) {
+  fs.mkdirSync(CONFIG_DIR, { recursive: true, mode: 0o700 });
+  fs.writeFileSync(GOOGLE_CACHE_FILE, JSON.stringify(map, null, 2), { mode: 0o600 });
+}
+
+/** Remember a result for one server, pruning entries older than 30 days. */
+export function recordGoogleCheck(host, port, result) {
+  const map = loadGoogleChecks();
+  const cutoff = Date.now() - GOOGLE_CACHE_MAX_AGE_MS;
+  for (const [key, value] of Object.entries(map)) {
+    if (!value || typeof value.checkedAt !== "number" || value.checkedAt < cutoff) delete map[key];
+  }
+  map[googleKey(host, port)] = result;
+  try {
+    saveGoogleChecks(map);
+  } catch {
+    /* a read-only config dir must not break connecting */
+  }
+  return map;
+}
+
+/** True when a cached verdict is older than the badge TTL. */
+export function isGoogleCheckStale(entry, ttlMs = GOOGLE_CACHE_TTL_MS) {
+  return !entry || typeof entry.checkedAt !== "number" || Date.now() - entry.checkedAt > ttlMs;
+}
+
+

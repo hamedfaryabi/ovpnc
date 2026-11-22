@@ -184,6 +184,28 @@
   .chip button:hover { background: var(--zinc-700); color: var(--zinc-100); }
   #filter-input { flex: 1; }
 
+  /* ---------- google badge ---------- */
+  .g-badge {
+    flex: none; display: inline-flex; align-items: center; justify-content: center;
+    width: 20px; height: 20px; border-radius: 999px; margin-left: 6px; vertical-align: -4px;
+    background: var(--zinc-900); border: 1px solid var(--zinc-700);
+  }
+  .g-badge svg { width: 12px; height: 12px; display: block; filter: grayscale(1); opacity: .5; }
+  .g-badge.pass { border-color: var(--teal-500); background: color-mix(in srgb, var(--teal-500) 18%, var(--zinc-950)); }
+  .g-badge.pass svg { filter: none; opacity: 1; }
+  .g-badge.geo { border-color: #f59e0b; background: color-mix(in srgb, #f59e0b 16%, var(--zinc-950)); }
+  .g-badge.fail { border-color: #ef4444; background: color-mix(in srgb, #ef4444 16%, var(--zinc-950)); }
+  .g-badge.stale { border-style: dashed; }
+  .g-badge.busy { animation: pulse 1.2s ease-in-out infinite; }
+  .g-line {
+    display: flex; align-items: center; justify-content: center; gap: 8px; flex-wrap: wrap;
+    font-size: 12px; color: var(--zinc-400); margin-top: 8px;
+  }
+  .g-line .g-badge { margin-left: 0; }
+  .g-line b { color: var(--zinc-200); font-weight: 600; }
+  .g-legend { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 11.5px; color: var(--zinc-400); margin-top: 8px; }
+  .g-legend .g-badge { margin-left: 0; }
+
   /* ---------- toast ---------- */
   #toast {
     position: fixed; left: 50%; bottom: 26px; transform: translateX(-50%); z-index: 60;
@@ -207,6 +229,11 @@
       <div>
         <div id="conn-title">Not connected</div>
         <div id="conn-sub">Tap Connect for the fastest server, or pick one from Servers.</div>
+        <div class="g-line" id="conn-google" hidden>
+          <span class="g-badge" id="conn-g"></span>
+          <span id="conn-g-text"></span>
+          <button class="btn-sm" id="btn-gtest">Re-test</button>
+        </div>
       </div>
       <button id="btn-main" class="btn-main">Connect</button>
     </section>
@@ -231,7 +258,17 @@
       <div class="sheet-body">
         <div id="skipped"></div>
         <div id="server-list"><div class="empty">Loading profiles…</div></div>
-        <div class="hint">Sorted fastest-first after “Ping all”. Tapping a server connects to it.</div>
+        <div class="g-legend">
+          <span class="g-badge pass" id="lg-pass"></span> Google OK
+          <span class="g-badge geo" id="lg-geo"></span> sees Iran
+          <span class="g-badge fail" id="lg-fail"></span> blocked
+          <span class="g-badge" id="lg-none"></span> not tested
+          <button class="btn-sm" id="btn-gforget" style="margin-left:auto">Forget</button>
+        </div>
+        <div class="hint">
+          Sorted fastest-first after “Ping all”. Tapping a server connects to it. The G badge is
+          filled in ~3 s after a connection is up (Google judges your exit IP), and remembered per server.
+        </div>
       </div>
     </div>
   </div>
@@ -306,6 +343,39 @@ let logNext = 0;
 let logsVisible = false;
 let followLog = true;
 let toastTimer = null;
+
+/* ---------- google badges ---------- */
+const GOOGLE_TTL_MS = 7 * 24 * 60 * 60 * 1000; // mirrors GOOGLE_CACHE_TTL_MS in lib.js
+const G_ICON = `<svg viewBox="0 0 48 48" aria-hidden="true">
+  <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/>
+  <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/>
+  <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/>
+  <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/>
+</svg>`;
+let googleChecks = {};     // "host:port" -> {verdict, country, detail, reasons, checkedAt}
+let googleBusyKey = null;  // server currently being re-tested
+let lastGoogleStamp = 0;   // last checkedAt rendered, to avoid needless re-renders
+
+function ago(ts) {
+  const s = Math.max(0, Math.round((Date.now() - ts) / 1000));
+  if (s < 60) return "just now";
+  if (s < 3600) return `${Math.round(s / 60)} min ago`;
+  if (s < 86400) return `${Math.round(s / 3600)} h ago`;
+  return `${Math.round(s / 86400)} d ago`;
+}
+
+function gBadgeHtml(key) {
+  const c = googleChecks[key];
+  const busy = googleBusyKey === key ? " busy" : "";
+  if (!c || !c.verdict) {
+    return `<span class="g-badge${busy}" title="Not tested yet — connect to this server and the badge fills in automatically">${G_ICON}</span>`;
+  }
+  const stale = Date.now() - (c.checkedAt || 0) > GOOGLE_TTL_MS;
+  const label = { pass: "Google OK", geo: "Google sees Iran", fail: "Google blocked" }[c.verdict] || c.verdict;
+  const title = `${c.detail || label}\n${(c.reasons || []).join("\n")}\nchecked ${ago(c.checkedAt || Date.now())}${stale ? " (stale)" : ""}`;
+  return `<span class="g-badge ${c.verdict}${stale ? " stale" : ""}${busy}" aria-label="${label}" title="${title.replace(/"/g, "&quot;")}">${G_ICON}</span>`;
+}
+
 
 async function api(path, opts) {
   const res = await fetch(path, opts);
@@ -403,7 +473,30 @@ $("btn-filter-add").onclick = () => {
 $("filter-input").addEventListener("keydown", (e) => { if (e.key === "Enter") $("btn-filter-add").click(); });
 
 /* ---------- status ---------- */
+function renderGoogleLine(conn) {
+  const line = $("conn-google");
+  if (!conn.connected) {
+    line.hidden = true;
+    return;
+  }
+  line.hidden = false;
+  const g = conn.google;
+  const stale = Boolean(g) && Date.now() - (g.checkedAt || 0) > GOOGLE_TTL_MS;
+  const badge = $("conn-g");
+  badge.innerHTML = G_ICON;
+  badge.className = `g-badge ${g?.verdict || ""}${stale ? " stale" : ""}${conn.googleChecking ? " busy" : ""}`;
+  const btn = $("btn-gtest");
+  btn.disabled = Boolean(conn.googleChecking);
+  btn.textContent = conn.googleChecking ? "Testing…" : "Re-test";
+  $("conn-g-text").innerHTML = g
+    ? `${g.detail || ""} <span style="color:var(--zinc-600)">· ${ago(g.checkedAt)}${stale ? " (stale)" : ""}</span>`
+    : conn.googleChecking
+      ? "Testing Google…"
+      : "Google: not tested yet";
+}
+
 function renderConn(conn) {
+  renderGoogleLine(conn);
   const dot = $("dot"), text = $("status-text"), btn = $("btn-main");
   const title = $("conn-title"), sub = $("conn-sub");
   if (conn.connected) {
@@ -483,7 +576,7 @@ function renderServers() {
         const l = latency[`${e.host}:${e.port}`];
         return `<button class="srv" data-host="${e.host}" data-port="${e.port}" data-file="${e.file}">
           <div>
-            <div class="name">${e.host}<span style="color:var(--zinc-400)">:${e.port}</span></div>
+            <div class="name">${e.host}<span style="color:var(--zinc-400)">:${e.port}</span>${gBadgeHtml(`${e.host}:${e.port}`)}</div>
             <div class="prof">${e.name}</div>
           </div>
           <span class="lat ${l?.ok ? "ok" : ""}">${fmtLat(l)}</span>
@@ -528,6 +621,48 @@ $("btn-ping").onclick = async () => {
   b.disabled = false; b.textContent = "Ping all";
 };
 
+/* ---------- google checks ---------- */
+async function loadGoogle() {
+  try {
+    const d = await api("/api/google");
+    googleChecks = d.checks || {};
+    if (d.current && d.currentKey) {
+      googleChecks[d.currentKey] = d.current;
+      lastGoogleStamp = d.current.checkedAt || 0;
+    }
+    if (entries.length) renderServers();
+  } catch {
+    /* badges are optional — the rest of the UI works without them */
+  }
+}
+
+$("btn-gtest").onclick = async () => {
+  const btn = $("btn-gtest");
+  btn.disabled = true;
+  btn.textContent = "Testing…";
+  try {
+    const d = await api("/api/google/check", { method: "POST" });
+    const c = d.result;
+    lastGoogleStamp = c.checkedAt;
+    toast(c.detail, c.verdict === "pass");
+  } catch (e) {
+    toast(e.message);
+  }
+  loadGoogle();
+};
+
+$("btn-gforget").onclick = async () => {
+  try {
+    await api("/api/google/clear", { method: "POST" });
+    googleChecks = {};
+    lastGoogleStamp = 0;
+    if (entries.length) renderServers();
+    toast("Forgot all Google checks", true);
+  } catch (e) {
+    toast(e.message);
+  }
+};
+
 /* ---------- connect / disconnect ---------- */
 async function connect({ host, port, file }) {
   try {
@@ -557,6 +692,15 @@ async function pollLogs() {
     const d = await api(`/api/logs?since=${logNext}`);
     logNext = d.next;
     renderConn(d.conn);
+    // Google state arrives through the connection summary (auto check after connect).
+    const stamp = d.conn?.google?.checkedAt || 0;
+    const busyKey = d.conn?.googleChecking && d.conn.host ? `${d.conn.host}:${d.conn.port}` : null;
+    if (stamp !== lastGoogleStamp || busyKey !== googleBusyKey) {
+      lastGoogleStamp = stamp;
+      googleBusyKey = busyKey;
+      if (stamp && d.conn.host) googleChecks[`${d.conn.host}:${d.conn.port}`] = d.conn.google;
+      if (entries.length) renderServers();
+    }
     if (d.logs.length) {
       const el = $("log");
       el.textContent += d.logs.map((l) => l.text).join("\n") + "\n";
@@ -575,8 +719,12 @@ $("btn-clearlog").onclick = async () => {
 };
 
 /* ---------- boot ---------- */
+for (const id of ["lg-pass", "lg-geo", "lg-fail", "lg-none"]) {
+  if ($(id)) $(id).innerHTML = G_ICON;
+}
 loadState();
 loadFilter();
+loadGoogle();
 setInterval(pollLogs, 1200);
 
 /* PWA: register the app-shell service worker (installable app, offline shell). */

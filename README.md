@@ -110,6 +110,38 @@ filtering is on. DNS-over-TCP and DoH bypass the watcher. On systems where
 another service aggressively rewrites `/etc/resolv.conf` (e.g. systemd-resolved
 regenerating it), the takeover is best-effort.
 
+## Google badge — “can this server hide me from Google?”
+
+Google decides what you may use from your **exit IP**, so this can only be
+measured from inside a tunnel. `ovpnc` therefore checks Google automatically
+~3 s after a connection comes up and remembers the verdict per `host:port`
+(`~/.config/ovpnc/google-checks.json`, 0600). The GUI shows a **G badge** next
+to every server name:
+
+| Badge | Verdict | Meaning |
+|---|---|---|
+| green ring, colourful G | `pass` | `google.com` + `play.google.com` answer normally, exit IP is not Iranian |
+| amber ring, grey G | `geo` | Google answers, but the exit IP is in Iran — Google can tell |
+| red ring, grey G | `fail` | Google unreachable through that server, `/sorry/` “unusual traffic” block, or a “not available in your country” page |
+| grey ring, dashed | — | not tested yet, or the cached result is older than 7 days |
+
+Probes: `google.com/generate_204` (reachability), a Google search (block page
+detection), a Play Store app page (regional sanctions detection) and
+`ipinfo.io` → `cloudflare.com/cdn-cgi/trace` (exit country). Hover the badge for
+the full result; tap a server to connect and re-fill it.
+
+```bash
+ovpnc google                  # probe Google through the live tunnel (second terminal)
+ovpnc google --server opnl.cdntak.com:110   # …and remember it for that server's badge
+ovpnc google --list           # remembered verdicts
+ovpnc google --clear          # forget them all
+```
+
+Honest limits: a badge is a **snapshot** of one moment (Google also reacts to
+your account, cookies and traffic patterns), and it measures whatever path
+your traffic takes — in whitelist filter mode Google only goes through the
+tunnel if `*.google.com` is a rule.
+
 ## Usage
 
 
@@ -146,8 +178,8 @@ port/protocol you're about to actually use.
 ## Files
 
 - `src/lib.js` — folder scanning, remote parsing, latency testing, config
-  rewriting, app config load/save.
-- `src/index.js` — CLI commands: `setup`, `list`, `ping`, `connect`.
+  rewriting, app config load/save, traffic-filter rules, Google probes + cache.
+- `src/index.js` — CLI commands: `setup`, `list`, `ping`, `connect`, `filter`, `google`.
 
 ## GUI
 
@@ -164,7 +196,9 @@ your browser with a mobile-style UI:
   it becomes Cancel/Disconnect. Connection state is shown in the header pill.
 - **Servers** — opens a bottom-sheet modal with every config's servers: tap to
   connect, with **Rescan** and **Ping all** buttons in the sheet (sorted
-  fastest-first after pinging).
+  fastest-first after pinging). Each name carries a **Google badge** filled by an
+  automatic check a few seconds after connecting (see above); the sheet's
+  **Forget** button drops all remembered verdicts.
 - **Settings** — bottom-sheet modal with two tabs: **Setup** (profiles folder,
   username, password) and **Logs** (live OpenVPN output, auto-follow, clear).
 

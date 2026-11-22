@@ -30,8 +30,11 @@ description: How the ovpnc GUI works and how to add a feature end-to-end (shared
 | `/api/ping` | POST | TCP-ping unique servers, sorted fastest first |
 | `/api/connect` | POST | `{file, host, port}` → validate remote, build temp config, spawn openvpn |
 | `/api/disconnect` | POST | stop the root openvpn process |
-| `/api/logs` | GET | `?since=idx` → new log lines + connection summary |
+| `/api/logs` | GET | `?since=idx` → new log lines + connection summary (incl. `google`, `googleChecking`) |
 | `/api/logs/clear` | POST | empty the ring buffer |
+| `/api/google` | GET | remembered Google verdicts (`checks` keyed `host:port`) + `current`/`currentKey` |
+| `/api/google/check` | POST | probe Google through the live tunnel now (409 when not connected) |
+| `/api/google/clear` | POST | forget all cached Google verdicts |
 
 ## Adding a GUI feature (checklist)
 
@@ -50,3 +53,7 @@ description: How the ovpnc GUI works and how to add a feature end-to-end (shared
   client-supplied config content.
 - The log ring buffer holds at most 4000 lines; `since` indexes into it, so a server
   restart resets the client counter (UI already handles this).
+- **Google badge**: the auto check is scheduled 2.5 s after `CONNECTED_MARKER` in
+  `gui.js` and must never block connect/disconnect; results land in
+  `state.google` and reach the UI through `/api/logs` (stamp comparison) — the UI
+  keeps its own `googleChecks` map for badges of *other* servers.

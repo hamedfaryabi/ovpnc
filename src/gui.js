@@ -27,6 +27,11 @@ import {
   normalizeRule,
   getFilterSettings,
   saveFilterSettings,
+  checkGoogle,
+  loadGoogleChecks,
+  saveGoogleChecks,
+  recordGoogleCheck,
+  googleKey,
 } from "./lib.js";
 
 const HELPER_PATH = fileURLToPath(new URL("./route-helper.js", import.meta.url));
@@ -75,6 +80,9 @@ const state = {
   exitCode: null,
   tmpDir: null,
   helper: null,
+  google: null, // verdict for the current connection (see checkGoogle)
+  googleTimer: null,
+  googleChecking: false,
   logs: [],
 };
 
@@ -95,10 +103,16 @@ function connectionSummary() {
     profile: state.profile,
     startedAt: state.startedAt,
     exitCode: state.exitCode,
+    google: state.google,
+    googleChecking: state.googleChecking,
   };
 }
 
 function cleanup() {
+  if (state.googleTimer) {
+    clearTimeout(state.googleTimer);
+    state.googleTimer = null;
+  }
   if (state.tmpDir) {
     try {
       fs.rmSync(state.tmpDir, { recursive: true, force: true });
@@ -112,6 +126,44 @@ function cleanup() {
   state.running = false;
   state.connected = false;
   state.tmpDir = null;
+  state.google = null;
+  state.googleChecking = false;
+}
+
+/** Run the Google probes through the live tunnel and remember the verdict. */
+async function runGoogleCheck() {
+  if (state.googleChecking) return { ok: false, error: "A Google check is already running." };
+  if (!state.connected || !state.host) {
+    return { ok: false, error: "Not connected — the Google check runs through the tunnel." };
+  }
+  const host = state.host;
+  const port = state.port;
+  state.googleChecking = true;
+  log(`Checking Google through ${host}:${port} …`);
+  try {
+    const result = await checkGoogle();
+    // Ignore the result if the connection changed while probing.
+    if (state.host !== host || state.port !== port) return { ok: false, error: "Connection changed during the check." };
+    state.google = result;
+    recordGoogleCheck(host, port, result);
+    log(`Google: ${result.detail}`);
+    for (const line of result.reasons) log(`  · ${line}`);
+    return { ok: true, result };
+  } catch (err) {
+    log(`✖ Google check failed: ${err.message}`);
+    return { ok: false, error: err.message };
+  } finally {
+    state.googleChecking = false;
+  }
+}
+
+/** Give the tunnel a moment to settle, then check Google once per connection. */
+function scheduleGoogleCheck(host, port) {
+  if (state.googleTimer) clearTimeout(state.googleTimer);
+  state.googleTimer = setTimeout(() => {
+    state.googleTimer = null;
+    if (state.connected && state.host === host && state.port === port) runGoogleCheck();
+  }, 2500);
 }
 
 function startOpenvpn(cfg, entry) {
@@ -137,6 +189,7 @@ function startOpenvpn(cfg, entry) {
   state.port = entry.port;
   state.profile = entry.name;
   state.startedAt = Date.now();
+  state.google = null;
 
   const launcher = process.env.OVPNC_USE_SUDO === "1" ? "sudo" : "pkexec";
   const args = [openvpnPath, "--config", configPath, "--auth-user-pass", authPath];
@@ -176,7 +229,10 @@ function startOpenvpn(cfg, entry) {
     const rl = readline.createInterface({ input: stream });
     rl.on("line", (line) => {
       log(line);
-      if (line.includes(CONNECTED_MARKER)) state.connected = true;
+      if (line.includes(CONNECTED_MARKER) && !state.connected) {
+        state.connected = true;
+        scheduleGoogleCheck(state.host, state.port);
+      }
     });
   };
   pipe(child.stdout);
@@ -339,6 +395,29 @@ const server = http.createServer(async (req, res) => {
       const uniq = new Map(entries.map((e) => [`${e.host}:${e.port}`, { host: e.host, port: e.port }]));
       const results = await pingAll([...uniq.values()]);
       return send(200, { results });
+    }
+
+    if (req.method === "GET" && p === "/api/google") {
+      const cfg = loadAppConfig();
+      return send(200, {
+        checks: loadGoogleChecks(),
+        current: state.google,
+        currentKey: state.host ? googleKey(state.host, state.port) : null,
+        filter: cfg ? getFilterSettings(cfg) : { mode: "off", rules: [] },
+      });
+    }
+
+    if (req.method === "POST" && p === "/api/google/check") {
+      const result = await runGoogleCheck();
+      if (!result.ok) return send(409, { error: result.error });
+      return send(200, { result: result.result });
+    }
+
+    if (req.method === "POST" && p === "/api/google/clear") {
+      saveGoogleChecks({});
+      state.google = null; // the live verdict is a memory too — drop it
+      log("Forgotten all remembered Google checks.");
+      return send(200, { ok: true });
     }
 
     if (req.method === "POST" && p === "/api/connect") {
