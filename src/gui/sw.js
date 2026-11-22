@@ -3,7 +3,7 @@
  * Navigations: network-first (so UI updates arrive), cached shell as offline fallback.
  * /api/*: network only — never cached (live state, logs, connection control).
  */
-const CACHE = "ovpnc-shell-v2";
+const CACHE = "ovpnc-shell-v3";
 const SHELL = ["/", "/icon.svg", "/icon-192.png", "/icon-512.png", "/icon-maskable-512.png", "/manifest.webmanifest"];
 
 self.addEventListener("install", (event) => {

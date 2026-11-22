@@ -35,6 +35,12 @@ OVPNC_PORT=7877 bun src/gui.js       # GUI (binds 127.0.0.1 only)
 bash scripts/install-desktop.sh      # install desktop entry + icons
 ```
 
+The `google` verdict is an **IP-gate** measurement only (search/Play/block pages
+plus exit country). Account-level eligibility for Gemini, Flow, Antigravity and
+AI Studio is decided by the country on the account's Google Terms of Service
+page and cannot be probed or fixed by any tunnel — keep that distinction in code
+comments, UI copy and docs instead of promising those products work.
+
 Node 18+ works everywhere Bun does (`node src/gui.js`).
 
 ## Conventions (must follow)

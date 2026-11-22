@@ -57,3 +57,7 @@ description: How the ovpnc GUI works and how to add a feature end-to-end (shared
   `gui.js` and must never block connect/disconnect; results land in
   `state.google` and reach the UI through `/api/logs` (stamp comparison) — the UI
   keeps its own `googleChecks` map for badges of *other* servers.
+- **Badge scope**: the badge reports Google's IP gate only (`G_SCOPE` in
+  `index.html`, `detail` in `lib.js`). Do not let UI copy imply that `pass` means
+  Gemini/Flow/Antigravity will work — those gate on the account country from the
+  Google Terms of Service page, which a tunnel cannot change.

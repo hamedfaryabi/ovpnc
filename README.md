@@ -112,7 +112,7 @@ regenerating it), the takeover is best-effort.
 
 ## Google badge — “can this server hide me from Google?”
 
-Google decides what you may use from your **exit IP**, so this can only be
+Google's IP gate serves you based on your **exit IP**, so that part can only be
 measured from inside a tunnel. `ovpnc` therefore checks Google automatically
 ~3 s after a connection comes up and remembers the verdict per `host:port`
 (`~/.config/ovpnc/google-checks.json`, 0600). The GUI shows a **G badge** next
@@ -120,7 +120,7 @@ to every server name:
 
 | Badge | Verdict | Meaning |
 |---|---|---|
-| green ring, colourful G | `pass` | `google.com` + `play.google.com` answer normally, exit IP is not Iranian |
+| green ring, colourful G | `pass` | search + Play accept this exit IP (not Iranian) — **IP gate only**, see “Two gates” below |
 | amber ring, grey G | `geo` | Google answers, but the exit IP is in Iran — Google can tell |
 | red ring, grey G | `fail` | Google unreachable through that server, `/sorry/` “unusual traffic” block, or a “not available in your country” page |
 | grey ring, dashed | — | not tested yet, or the cached result is older than 7 days |
@@ -136,6 +136,41 @@ ovpnc google --server opnl.cdntak.com:110   # …and remember it for that server
 ovpnc google --list           # remembered verdicts
 ovpnc google --clear          # forget them all
 ```
+
+### Two gates — why Gemini / Flow / Antigravity can still refuse you
+
+A green badge means Google's **IP** gate accepted that server. Signed-in Google
+AI products add a **second, account-level gate** that no tunnel can touch:
+
+1. **IP gate** — search, Play, `/sorry/` blocks. This is what the badge measures.
+2. **Account gate** — the country Google has *associated with your account*, the
+   one printed on the [Google Terms of Service](https://policies.google.com/terms)
+   page. Antigravity’s own FAQ says: *“Your account must be associated with a
+   country or territory where Antigravity is available”* and *“Check the country
+   listed on the Google Terms of Service page. If this is the wrong country, you
+   can submit a request to change your associated region.”*
+   [Gemini](https://support.google.com/gemini/answer/13575153) and
+   [Flow](https://support.google.com/flow/answer/16353544) publish country lists
+   the same way; Flow’s list omits Iran, Russia, Belarus, Cuba, Syria, North
+   Korea, Afghanistan, Libya, Myanmar and Sudan, among others.
+
+So before blaming a server:
+
+- Switching servers **cannot** change the account gate. If your account is
+  associated with an unsupported country, `gemini.google.com`, `flow.google.com`
+  and Antigravity answer *“not available in your country”* however clean the exit
+  IP is. The badge will still be green, correctly — the IP really is fine.
+- After a genuine move, the legitimate fix is Google’s
+  [country-association form](https://policies.google.com/country-association-form);
+  approval needs evidence of residence. Even then entitlement can stay stale —
+  [antigravity-cli#1133](https://github.com/google-antigravity/antigravity-cli/issues/1133)
+  documents users with an approved US/NL association, US payments profile and
+  verified US/NL egress still getting `403 UNSUPPORTED_LOCATION`.
+- **These hosts cannot be probed anonymously.** `gemini.google.com`,
+  `flow.google.com` and `antigravity.google` all return `200` to a signed-out
+  client from any location; the real verdict comes from
+  `cloudaicompanion.googleapis.com` only after OAuth. That is why the badge stays
+  out of that business and labels itself “IP check only”.
 
 Honest limits: a badge is a **snapshot** of one moment (Google also reacts to
 your account, cookies and traffic patterns), and it measures whatever path

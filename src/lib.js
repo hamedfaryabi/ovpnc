@@ -408,6 +408,11 @@ async function probeExitGeo(timeoutMs) {
  * Run the Google probes through the *current* connection and return a
  * verdict: `{ verdict, country, ip, detail, reasons, ms, checkedAt }`.
  * Never throws — network failures become a `fail` verdict.
+ *
+ * Scope: this measures Google's *IP* gate only (search, Play, block pages).
+ * Signed-in AI products (Gemini, Flow, Antigravity, AI Studio) add a second,
+ * account-level gate — the country on your Google Terms of Service page —
+ * which no tunnel can change, so `pass` never promises those work.
  */
 export async function checkGoogle({ timeoutMs = 8000 } = {}) {
   const started = Date.now();
@@ -458,9 +463,13 @@ export async function checkGoogle({ timeoutMs = 8000 } = {}) {
     reasons.unshift(`Google answers normally — exit ${geo.country || "unknown"}`);
   }
 
+  if (verdict === "pass") {
+    reasons.push("scope: exit IP only — Google AI apps also check your account country");
+  }
+
   const detail =
     verdict === "pass"
-      ? `Google OK${geo.country ? ` — exit ${geo.country}` : ""}`
+      ? `Google accepts this IP${geo.country ? ` — exit ${geo.country}` : ""}`
       : verdict === "geo"
         ? `Google sees an Iranian IP${geo.ip ? ` (${geo.ip})` : ""}`
         : reasons[0];

@@ -205,6 +205,10 @@
   .g-line b { color: var(--zinc-200); font-weight: 600; }
   .g-legend { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 11.5px; color: var(--zinc-400); margin-top: 8px; }
   .g-legend .g-badge { margin-left: 0; }
+  .g-note { font-size: 11px; line-height: 1.5; color: var(--zinc-500); margin-top: 6px; }
+  .g-note b { color: var(--zinc-400); font-weight: 600; }
+  .g-note a { color: #60a5fa; text-decoration: none; }
+  .g-note a:hover { text-decoration: underline; }
 
   /* ---------- toast ---------- */
   #toast {
@@ -234,6 +238,11 @@
           <span id="conn-g-text"></span>
           <button class="btn-sm" id="btn-gtest">Re-test</button>
         </div>
+        <div class="g-note" id="conn-g-note" hidden>
+          Exit IP only. If Gemini, Flow or Antigravity still refuse you, that's the country on your
+          <a href="https://policies.google.com/terms" target="_blank" rel="noopener">Google Terms of Service</a>
+          page — not the server. A tunnel can't change it.
+        </div>
       </div>
       <button id="btn-main" class="btn-main">Connect</button>
     </section>
@@ -259,11 +268,16 @@
         <div id="skipped"></div>
         <div id="server-list"><div class="empty">Loading profiles…</div></div>
         <div class="g-legend">
-          <span class="g-badge pass" id="lg-pass"></span> Google OK
+          <span class="g-badge pass" id="lg-pass"></span> Google IP ok
           <span class="g-badge geo" id="lg-geo"></span> sees Iran
           <span class="g-badge fail" id="lg-fail"></span> blocked
           <span class="g-badge" id="lg-none"></span> not tested
           <button class="btn-sm" id="btn-gforget" style="margin-left:auto">Forget</button>
+        </div>
+        <div class="g-note">
+          The badge tests your <b>exit IP</b>. Gemini, Flow and Antigravity also require a supported
+          <a href="https://policies.google.com/terms" target="_blank" rel="noopener">account country</a>,
+          which a VPN cannot change.
         </div>
         <div class="hint">
           Sorted fastest-first after “Ping all”. Tapping a server connects to it. The G badge is
@@ -353,6 +367,9 @@ const G_ICON = `<svg viewBox="0 0 48 48" aria-hidden="true">
   <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/>
 </svg>`;
 let googleChecks = {};     // "host:port" -> {verdict, country, detail, reasons, checkedAt}
+// A badge only speaks about Google's IP gate; account eligibility (Gemini, Flow,
+// Antigravity) is decided by the country on the account's Terms of Service page.
+const G_SCOPE = "IP check only — Google AI apps also require a supported account country";
 let googleBusyKey = null;  // server currently being re-tested
 let lastGoogleStamp = 0;   // last checkedAt rendered, to avoid needless re-renders
 
@@ -371,8 +388,9 @@ function gBadgeHtml(key) {
     return `<span class="g-badge${busy}" title="Not tested yet — connect to this server and the badge fills in automatically">${G_ICON}</span>`;
   }
   const stale = Date.now() - (c.checkedAt || 0) > GOOGLE_TTL_MS;
-  const label = { pass: "Google OK", geo: "Google sees Iran", fail: "Google blocked" }[c.verdict] || c.verdict;
-  const title = `${c.detail || label}\n${(c.reasons || []).join("\n")}\nchecked ${ago(c.checkedAt || Date.now())}${stale ? " (stale)" : ""}`;
+  const label =
+    { pass: "Google accepts this IP", geo: "Google sees Iran", fail: "Google blocked" }[c.verdict] || c.verdict;
+  const title = `${c.detail || label}\n${(c.reasons || []).join("\n")}\nchecked ${ago(c.checkedAt || Date.now())}${stale ? " (stale)" : ""}\n${G_SCOPE}`;
   return `<span class="g-badge ${c.verdict}${stale ? " stale" : ""}${busy}" aria-label="${label}" title="${title.replace(/"/g, "&quot;")}">${G_ICON}</span>`;
 }
 
@@ -475,12 +493,16 @@ $("filter-input").addEventListener("keydown", (e) => { if (e.key === "Enter") $(
 /* ---------- status ---------- */
 function renderGoogleLine(conn) {
   const line = $("conn-google");
+  const note = $("conn-g-note");
   if (!conn.connected) {
     line.hidden = true;
+    note.hidden = true;
     return;
   }
   line.hidden = false;
   const g = conn.google;
+  // The account-country caveat only matters while the IP itself is not blocked.
+  note.hidden = !g?.verdict || g.verdict === "fail";
   const stale = Boolean(g) && Date.now() - (g.checkedAt || 0) > GOOGLE_TTL_MS;
   const badge = $("conn-g");
   badge.innerHTML = G_ICON;
