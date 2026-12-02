@@ -4,6 +4,14 @@
   "description": "Pick the fastest server from your local .ovpn profiles and connect — CLI + local web app.",
   "type": "module",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/hamedfaryabi/ovpnc.git"
+  },
+  "homepage": "https://github.com/hamedfaryabi/ovpnc#readme",
+  "bugs": {
+    "url": "https://github.com/hamedfaryabi/ovpnc/issues"
+  },
   "bin": {
     "ovpnc": "src/index.js"
   },
