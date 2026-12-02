@@ -1,25 +1,72 @@
-# ovpnc
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/logo-dark.svg">
+    <img src="assets/logo.svg" width="72" height="72" alt="ovpnc">
+  </picture>
+</p>
 
-A tiny CLI (Bun/Node) that:
+<h1 align="center">ovpnc</h1>
 
-1. Reads all your local `.ovpn` files from a folder (scanned recursively).
-2. On connect, tests TCP-connect latency to every `remote` server found in
-   every file, sorted fastest-first.
-3. Lets you pick which server to use from an interactive list.
-4. Rewrites that one file's config to use only that server, then launches the
-   real `openvpn` binary with your saved username/password — no prompts.
+<p align="center">
+  <b>Your <code>.ovpn</code> folder, one tap from the fastest tunnel.</b><br>
+  A tiny Bun/Node CLI and a local web app over the same library.
+</p>
 
-## Requirements (Fedora)
+<p align="center">
+  <a href="LICENSE"><img alt="MIT licence" src="https://img.shields.io/badge/license-MIT-2ee6c5"></a>
+  <img alt="Node 18+" src="https://img.shields.io/badge/node-%E2%89%A518-3c873a?logo=nodedotjs&logoColor=white">
+  <img alt="Bun 1.0+" src="https://img.shields.io/badge/bun-%E2%89%A51.0-000000?logo=bun&logoColor=white">
+  <img alt="Linux" src="https://img.shields.io/badge/platform-linux-8b7bff?logo=linux&logoColor=white">
+  <img alt="PRs welcome" src="https://img.shields.io/badge/PRs-welcome-7dffcf">
+</p>
+
+<p align="center">
+  <img src="assets/screenshot.png" width="330"
+       alt="ovpnc GUI: a power orb, the last-used server and live stats on a dark glass card">
+</p>
+
+## What it does
+
+1. Reads every `.ovpn` file in a folder (scanned recursively).
+2. TCP-pings each `remote` it finds and sorts the servers fastest-first.
+3. Lets you pick one — or reconnects to the server you used last.
+4. Rewrites that profile to a single remote in `/dev/shm` and runs the real
+   `openvpn` binary with your saved credentials.
+
+No NetworkManager, no daemon, no telemetry. The GUI is served from
+**127.0.0.1** only.
+
+### Highlights
+
+- **One library, two frontends.** All logic lives in `src/lib.js`; the CLI and
+  the GUI are thin and always in feature parity.
+- **Honest latency.** A real TCP connect to the port OpenVPN will use — not ICMP.
+- **Remembers your last server** across restarts, so “connect” is one tap.
+- **Root password once.** Optionally store it (mode `0600`, encrypted for this
+  machine) and connect/disconnect stop prompting — or keep the polkit dialog.
+- **Google exit-IP badge.** Per-server verdict, cached for a week (IP gate only).
+- **Split tunneling.** Domain blacklist/whitelist through DNS + ipset/iptables.
+- **Installable PWA** and a desktop entry, using the same UI.
+- **No build step**, one dependency ([`prompts`](https://github.com/terkelg/prompts)).
+
+
+## Requirements
+
+- Linux (developed on Fedora; any distro with `openvpn` works)
+- `openvpn` installed
+- [Bun](https://bun.sh) **or** Node 18+ — both run everything here
+- Root access for the `tun` device: `sudo`, or polkit (`pkexec`) on the desktop
 
 ```bash
-sudo dnf install openvpn
+sudo dnf install openvpn        # Fedora
+sudo apt install openvpn        # Debian / Ubuntu
+sudo pacman -S openvpn          # Arch
 ```
 
-Bun (recommended):
+Bun (recommended, but optional):
 ```bash
 curl -fsSL https://bun.sh/install | bash
 ```
-or just use Node 18+ — everything here also runs fine with plain `node`.
 
 > Note: this tool drives the standalone `openvpn` binary directly via `sudo`,
 > not NetworkManager. If you currently have this VPN imported into
@@ -315,10 +362,37 @@ the app keeps working even if the GUI tab is closed (the server keeps running).
 bash scripts/install-desktop.sh
 ```
 
-Copies the logo into `~/.local/share/icons/hicolor/` and writes
+Copies the icon into `~/.local/share/icons/hicolor/` and writes
 `~/.local/share/applications/ovpnc.desktop`, so **ovpnc** appears in your
-application launcher (KDE/GNOME) with its own shield logo. Re-run it if you
-move the project folder.
+application launcher (KDE/GNOME) with its own power-symbol icon. Re-run it if
+you move the project folder.
+
+## Data & privacy
+
+| What | Where | Mode |
+|---|---|---|
+| Settings, VPN credentials, last server | `~/.config/ovpnc/config.json` | `0600` |
+| Optional root password vault | `~/.config/ovpnc/root.json` | `0600` |
+| Remembered Google verdicts | `~/.config/ovpnc/google-checks.json` | `0600` |
+| Per-connection config + auth file | `/dev/shm/ovpnc-*` (RAM), deleted on exit | `0700` |
+
+Nothing is sent to any server except the VPN endpoints you choose, plus the
+Google/ipinfo requests made by the explicit **Google check**. The GUI binds to
+`127.0.0.1` only.
+
+## Contributing
+
+Bug reports and PRs are welcome — see [CONTRIBUTING.md](CONTRIBUTING.md) and
+[AGENTS.md](AGENTS.md) for the house rules. Quick check before you push:
+
+```bash
+npm test     # syntax + CLI scan + read-only GUI API, no root needed
+```
+
+## License
+
+[MIT](LICENSE) © Hamed Faryabi
+
 
 ## Agent-ready
 
