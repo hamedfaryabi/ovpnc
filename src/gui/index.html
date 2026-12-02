@@ -3,356 +3,620 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#09090b">
-<title>ovpnc — OpenVPN launcher</title>
+<meta name="theme-color" content="#05070f">
+<meta name="color-scheme" content="dark">
+<title>ovpnc — a quieter way through</title>
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/icon-192.png">
 <link rel="manifest" href="/manifest.webmanifest">
 <style>
-  /* Tailwind palette: teal = primary, zinc = neutral */
-  :root {
-    --teal-50:#f0fdfa; --teal-300:#5eead4; --teal-400:#2dd4bf; --teal-500:#14b8a6;
-    --teal-600:#0d9488; --teal-700:#0f766e;
-    --zinc-950:#09090b; --zinc-900:#18181b; --zinc-800:#27272a;
-    --zinc-700:#3f3f46; --zinc-600:#52525b; --zinc-400:#a1a1aa;
-    --zinc-300:#d4d4d8; --zinc-200:#e4e4e7; --zinc-100:#f4f4f5;
-  }
-  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
-  html, body { height: 100%; }
-  body {
-    margin: 0; background: var(--zinc-950); color: var(--zinc-100);
-    font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
-    display: flex; align-items: center; justify-content: center; padding: 24px 16px;
-  }
-  #app {
-    width: 100%; max-width: 26rem;
-    height: min(880px, 100dvh - 48px);
-    display: flex; flex-direction: column;
-    background: var(--zinc-950);
-    border: 1px solid var(--zinc-800); border-radius: 24px; overflow: hidden;
-    box-shadow: 0 24px 64px rgb(0 0 0 / .5);
-  }
-  /* Full-bleed on real phones / short screens */
-  @media (max-width: 30rem), (max-height: 700px) {
-    body { padding: 0; }
-    #app { height: 100dvh; border: none; border-radius: 0; box-shadow: none; }
-  }
+/* ------------------------------------------------------------------ *
+ * ovpnc UI — "midnight aurora"
+ * Deep indigo glass, one living power orb, teal→violet light.
+ * Hand-rolled CSS: no external fonts, no dependencies.
+ * ------------------------------------------------------------------ */
+:root{
+  --bg:#05070f;
+  --panel:rgba(255,255,255,.045);
+  --panel-2:rgba(255,255,255,.08);
+  --line:rgba(255,255,255,.09);
+  --line-2:rgba(255,255,255,.15);
+  --ink:#eef1ff;
+  --muted:#8d95b4;
+  --dim:#5d6480;
+  --teal:#2ee6c5;
+  --mint:#7dffcf;
+  --violet:#8b7bff;
+  --amber:#ffb84d;
+  --red:#ff5f7e;
+  --grad:linear-gradient(135deg,var(--teal),var(--violet));
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+[hidden]{display:none !important}
+html,body{height:100%}
+body{
+  margin:0;background:var(--bg);color:var(--ink);
+  font:15px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+  display:flex;align-items:center;justify-content:center;padding:26px 18px;
+}
+body::before{
+  content:"";position:fixed;inset:-25%;pointer-events:none;
+  background:
+    radial-gradient(42% 38% at 16% 10%, rgba(46,230,197,.18), transparent 62%),
+    radial-gradient(40% 36% at 86% 6%, rgba(139,123,255,.22), transparent 64%),
+    radial-gradient(48% 42% at 74% 96%, rgba(255,110,169,.13), transparent 66%);
+  filter:blur(34px);
+}
+/* slow drifting aurora behind the glass */
+.aurora{position:fixed;inset:0;overflow:hidden;pointer-events:none;z-index:0}
+.aurora i{position:absolute;border-radius:50%;filter:blur(80px);opacity:.5;mix-blend-mode:screen;display:block}
+.aurora i:nth-child(1){width:44vmax;height:44vmax;left:-14vmax;top:-16vmax;background:radial-gradient(circle,#0d8f7c,transparent 65%);animation:drift-a 28s ease-in-out infinite}
+.aurora i:nth-child(2){width:38vmax;height:38vmax;right:-12vmax;top:-6vmax;background:radial-gradient(circle,#5b46c9,transparent 66%);animation:drift-b 34s ease-in-out infinite}
+.aurora i:nth-child(3){width:40vmax;height:40vmax;right:-6vmax;bottom:-18vmax;background:radial-gradient(circle,#b4367a,transparent 68%);opacity:.35;animation:drift-c 40s ease-in-out infinite}
+/* ---------- app shell ---------- */
+#app{
+  position:relative;z-index:1;width:100%;max-width:26.5rem;
+  height:min(880px,100dvh - 52px);
+  display:flex;flex-direction:column;overflow:hidden;border-radius:32px;
+  background:linear-gradient(180deg,rgba(19,25,46,.88),rgba(7,9,20,.94));
+  border:1px solid var(--line);
+  box-shadow:0 44px 100px -34px rgba(0,0,0,.95),inset 0 1px 0 rgba(255,255,255,.07);
+  backdrop-filter:blur(24px) saturate(125%);
+}
+@media (max-width:31rem),(max-height:720px){
+  body{padding:0;align-items:stretch}
+  #app{height:100dvh;border-radius:0;border:none;box-shadow:none}
+}
 
-  /* ---------- header ---------- */
-  header {
-    display: flex; align-items: center; gap: 10px; padding: 12px 16px;
-    background: color-mix(in srgb, var(--zinc-900) 80%, transparent);
-    backdrop-filter: blur(8px); border-bottom: 1px solid var(--zinc-800);
-    position: sticky; top: 0; z-index: 20;
-  }
-  header img { width: 30px; height: 30px; }
-  header h1 { font-size: 17px; margin: 0; font-weight: 700; letter-spacing: .3px; }
-  .pill {
-    margin-left: auto; display: flex; align-items: center; gap: 7px;
-    background: var(--zinc-900); border: 1px solid var(--zinc-800);
-    padding: 4px 12px; border-radius: 999px; font-size: 12px; color: var(--zinc-300);
-    max-width: 60%; overflow: hidden;
-  }
-  .pill span.txt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--zinc-600); }
-  .dot.on { background: var(--teal-400); box-shadow: 0 0 8px var(--teal-500); }
-  .dot.mid { background: var(--teal-500); animation: pulse 1.2s ease-in-out infinite; }
-  @keyframes pulse { 50% { opacity: .35; } }
+/* ---------- header ---------- */
+header{display:flex;align-items:center;gap:11px;padding:18px 20px 8px;flex:none}
+.brand{display:flex;align-items:center;gap:10px;min-width:0}
+.brand img{width:34px;height:34px;filter:drop-shadow(0 4px 12px rgba(46,230,197,.4))}
+.brand b{display:block;font-size:16.5px;font-weight:750;letter-spacing:.4px;line-height:1.15}
+.brand span{display:block;font-size:9.5px;letter-spacing:1.7px;text-transform:uppercase;color:var(--dim)}
+.pill{margin-left:auto;display:flex;align-items:center;gap:7px;padding:6px 13px;border-radius:999px;
+  background:var(--panel);border:1px solid var(--line);font-size:12px;color:var(--muted);max-width:54%}
+.pill .txt{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dot{flex:none;width:7px;height:7px;border-radius:50%;background:var(--dim);transition:background .3s}
+[data-state="connected"] .dot{background:var(--teal);box-shadow:0 0 10px var(--teal)}
+[data-state="connecting"] .dot{background:var(--amber);box-shadow:0 0 10px var(--amber);animation:blink 1.1s ease-in-out infinite}
 
-  /* ---------- main ---------- */
-  main { flex: 1; display: flex; flex-direction: column; gap: 14px; padding: 20px 16px 28px; overflow-y: auto; }
-  .connect-card {
-    background: var(--zinc-900); border: 1px solid var(--zinc-800); border-radius: 20px;
-    padding: 22px 18px; display: flex; flex-direction: column; align-items: center; gap: 18px;
-  }
-  #conn-title { font-size: 16px; font-weight: 650; }
-  #conn-sub { font-size: 13px; color: var(--zinc-400); text-align: center; }
-  #conn-sub b { color: var(--teal-300); font-weight: 600; }
-  .btn-main {
-    width: 100%; height: 64px; border: none; border-radius: 18px; cursor: pointer;
-    font: 700 18px/1 system-ui, sans-serif; letter-spacing: .4px;
-    background: linear-gradient(180deg, var(--teal-400), var(--teal-500));
-    color: var(--zinc-950); transition: filter .15s, transform .05s;
-  }
-  .btn-main:hover { filter: brightness(1.08); }
-  .btn-main:active { transform: scale(.985); }
-  .btn-main.stop {
-    background: var(--zinc-900); border: 2px solid var(--teal-500); color: var(--teal-300);
-  }
-  .btn-main:disabled { opacity: .55; cursor: wait; }
-  .quick-row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
-  .btn-quick {
-    display: flex; align-items: center; justify-content: center; gap: 8px;
-    padding: 13px 10px; border-radius: 14px; cursor: pointer; font: 600 14px system-ui, sans-serif;
-    background: var(--zinc-900); border: 1px solid var(--zinc-800); color: var(--zinc-100);
-  }
-  .btn-quick:hover { border-color: var(--teal-600); }
-  .btn-quick .badge {
-    background: var(--teal-500); color: var(--zinc-950); border-radius: 999px;
-    font-size: 11px; font-weight: 700; padding: 1px 8px;
-  }
+/* ---------- scroll area ---------- */
+main{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;
+  padding:6px 20px 28px;display:flex;flex-direction:column;gap:15px;scrollbar-width:none}
+main::-webkit-scrollbar{width:0;height:0}
 
-  /* ---------- modals (centered dialogs over the app) ---------- */
-  .modal { position: fixed; inset: 0; z-index: 40; display: flex; align-items: center; justify-content: center; }
-  .modal[hidden] { display: none; }
-  .backdrop { position: absolute; inset: 0; background: rgb(9 9 11 / .72); }
-  .sheet {
-    position: relative; width: 100%; max-width: 24rem; max-height: min(80dvh, 640px);
-    background: var(--zinc-900); border: 1px solid var(--zinc-800);
-    border-radius: 22px; display: flex; flex-direction: column;
-    box-shadow: 0 24px 64px rgb(0 0 0 / .55);
-    animation: pop .16s ease-out;
-  }
-  @keyframes pop { from { transform: translateY(16px) scale(.98); opacity: .4; } }
-  .sheet-head {
-    display: flex; align-items: center; gap: 8px; padding: 14px 16px; border-bottom: 1px solid var(--zinc-800);
-  }
-  .sheet-head h2 { margin: 0; font-size: 15px; font-weight: 700; }
-  .sheet-head .spacer { flex: 1; }
-  .x {
-    flex: none; width: 30px; height: 30px; border-radius: 999px; cursor: pointer;
-    background: var(--zinc-800); border: none; color: var(--zinc-300); font-size: 16px;
-  }
-  .sheet-body { overflow-y: auto; padding: 10px 16px 20px; }
+/* ---------- hero / power orb ---------- */
+.hero{display:flex;flex-direction:column;align-items:center;gap:15px;padding-top:6px}
+.orb-wrap{position:relative;width:198px;height:198px;display:grid;place-items:center}
+.orb-wrap::before{content:"";position:absolute;inset:20%;border-radius:50%;
+  background:radial-gradient(circle,rgba(46,230,197,.34),transparent 70%);
+  filter:blur(24px);opacity:.45;transition:opacity .6s}
+[data-state="connected"] .orb-wrap::before{opacity:1}
+[data-state="connecting"] .orb-wrap::before{background:radial-gradient(circle,rgba(255,184,77,.32),transparent 70%);opacity:.8}
+.rings{position:absolute;inset:0;pointer-events:none}
+.rings i{position:absolute;inset:0;border-radius:50%;border:1px solid rgba(46,230,197,.3);opacity:0}
+[data-state="connected"] .rings i{animation:ripple 3.8s ease-out infinite}
+[data-state="connected"] .rings i:nth-child(2){animation-delay:1.25s}
+[data-state="connected"] .rings i:nth-child(3){animation-delay:2.5s}
+.orb{position:relative;width:172px;height:172px;border-radius:50%;cursor:pointer;display:flex;
+  flex-direction:column;align-items:center;justify-content:center;gap:9px;color:var(--ink);
+  border:1px solid rgba(255,255,255,.13);font:inherit;
+  background:
+    radial-gradient(circle at 50% 30%, rgba(46,230,197,.17), transparent 62%),
+    radial-gradient(circle at 50% 118%, rgba(139,123,255,.32), transparent 60%),
+    #0a0e1e;
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.16),inset 0 -26px 60px rgba(0,0,0,.5),0 26px 60px -22px rgba(0,0,0,.9);
+  transition:transform .18s ease,box-shadow .4s,border-color .3s}
+.orb:hover{transform:translateY(-1px)}
+.orb:active{transform:scale(.985)}
+.orb:focus-visible{outline:2px solid var(--teal);outline-offset:7px}
+.orb svg{width:46px;height:46px;transition:color .3s,filter .3s}
+.orb .lbl{font-size:11.5px;font-weight:750;letter-spacing:1.6px;text-transform:uppercase;color:var(--muted);transition:color .3s}
+[data-state="connected"] .orb{border-color:rgba(46,230,197,.55);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.2),inset 0 -26px 60px rgba(0,0,0,.5),
+    0 0 0 1px rgba(46,230,197,.22),0 30px 70px -20px rgba(46,230,197,.45)}
+[data-state="connected"] .orb svg{color:var(--teal);filter:drop-shadow(0 0 13px rgba(46,230,197,.75))}
+[data-state="connected"] .orb .lbl{color:var(--mint)}
+[data-state="connecting"] .orb{border-color:rgba(255,184,77,.5)}
+[data-state="connecting"] .orb svg{color:var(--amber);animation:blink 1.3s ease-in-out infinite}
+.orb-spin{position:absolute;inset:-9px;border-radius:50%;border:2px solid transparent;
+  border-top-color:var(--amber);border-right-color:rgba(255,184,77,.3);opacity:0;transition:opacity .25s}
+[data-state="connecting"] .orb-spin{opacity:1;animation:spin 1.05s linear infinite}
 
-  /* small buttons inside sheets */
-  .btn-sm {
-    padding: 7px 13px; border-radius: 10px; cursor: pointer; font: 600 13px system-ui, sans-serif;
-    background: var(--zinc-800); border: 1px solid var(--zinc-700); color: var(--zinc-100);
-  }
-  .btn-sm:hover { border-color: var(--teal-500); }
-  .btn-sm.primary { background: var(--teal-500); border-color: var(--teal-500); color: var(--zinc-950); }
-  .btn-sm:disabled { opacity: .55; cursor: wait; }
+.hero-copy{text-align:center;display:flex;flex-direction:column;gap:5px;min-height:52px;padding:0 6px}
+.hero-copy h2{margin:0;font-size:19px;font-weight:650;letter-spacing:.2px}
+.hero-copy p{margin:0;font-size:12.5px;line-height:1.5;color:var(--muted);max-width:20rem}
+.hero-copy p b{color:var(--mint);font-weight:650;font-variant-numeric:tabular-nums}
+/* ---------- glass cards ---------- */
+.card{background:var(--panel);border:1px solid var(--line);border-radius:18px}
+.target{display:flex;align-items:center;gap:13px;width:100%;padding:13px 15px;cursor:pointer;
+  color:inherit;font:inherit;text-align:left;transition:border-color .2s,background .2s}
+.target:hover{border-color:rgba(46,230,197,.38);background:var(--panel-2)}
+.target .ico{flex:none;width:38px;height:38px;border-radius:12px;display:grid;place-items:center;color:var(--teal);
+  background:linear-gradient(160deg,rgba(46,230,197,.18),rgba(139,123,255,.18));border:1px solid var(--line)}
+.target .ico svg{width:19px;height:19px}
+.target .body{min-width:0;flex:1;display:flex;flex-direction:column;gap:1px}
+.target .eyebrow{font-size:9.5px;letter-spacing:1.5px;text-transform:uppercase;color:var(--dim)}
+.target .name{font-size:14px;font-weight:650;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-variant-numeric:tabular-nums}
+.target .sub{font-size:11.5px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.target .chev{flex:none;color:var(--dim);font-size:17px;transition:transform .2s,color .2s}
+.target:hover .chev{transform:translateX(2px);color:var(--teal)}
 
-  /* ---------- server list ---------- */
-  .skip { color: var(--zinc-400); font-size: 12px; padding: 6px 0; border-bottom: 1px dashed var(--zinc-800); }
-  .srv {
-    width: 100%; display: flex; align-items: center; gap: 12px; text-align: left; cursor: pointer;
-    background: none; border: none; border-bottom: 1px solid var(--zinc-800); padding: 13px 2px; color: var(--zinc-100);
-    font: inherit;
-  }
-  .srv:hover { background: color-mix(in srgb, var(--teal-500) 7%, transparent); }
-  .srv .name { font-weight: 600; font-size: 14px; }
-  .srv .prof { font-size: 12px; color: var(--zinc-400); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .srv .lat { margin-left: auto; flex: none; font-size: 12px; font-weight: 700; color: var(--zinc-400); }
-  .srv .lat.ok { color: var(--teal-400); }
-  .srv .chev { flex: none; color: var(--zinc-600); }
-  .empty { color: var(--zinc-400); font-size: 13px; padding: 18px 0; text-align: center; }
+/* ---------- stats ---------- */
+.stats{display:grid;grid-template-columns:1fr 1fr;gap:9px}
+.tile{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:10px 12px;
+  display:flex;flex-direction:column;gap:3px;min-width:0}
+.tile .k{font-size:9.5px;letter-spacing:1.4px;text-transform:uppercase;color:var(--dim)}
+.tile .v{display:flex;align-items:center;gap:6px;font-size:13px;font-weight:650;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-variant-numeric:tabular-nums}
+.tile .v.good{color:var(--teal)}
+.tile .v.warn{color:var(--amber)}
+.tile .v.bad{color:var(--red)}
+.tile .v .g-badge{margin-left:0}
 
-  /* ---------- settings tabs ---------- */
-  .tabs { display: flex; gap: 4px; padding: 10px 16px 0; }
-  .tab {
-    flex: 1; padding: 9px 0; border-radius: 10px 10px 0 0; cursor: pointer; font: 600 13px system-ui, sans-serif;
-    background: none; border: 1px solid transparent; border-bottom: none; color: var(--zinc-400);
-  }
-  .tab.active { background: var(--zinc-950); border-color: var(--zinc-800); color: var(--teal-300); }
-  label.field { display: block; margin-bottom: 12px; color: var(--zinc-400); font-size: 12px; }
-  input {
-    display: block; width: 100%; margin-top: 5px; padding: 10px 12px;
-    background: var(--zinc-950); border: 1px solid var(--zinc-700); border-radius: 10px;
-    color: var(--zinc-100); font: inherit;
-  }
-  input:focus { outline: none; border-color: var(--teal-500); }
-  .msg { font-size: 12px; margin-left: 8px; }
-  .msg.ok { color: var(--teal-400); } .msg.err { color: var(--zinc-300); }
-  #log {
-    height: 320px; overflow-y: auto; background: var(--zinc-950); border: 1px solid var(--zinc-800);
-    border-radius: 12px; padding: 10px 12px; margin: 12px 0; white-space: pre-wrap; word-break: break-all;
-    font: 11.5px/1.45 ui-monospace, "JetBrains Mono", monospace; color: var(--zinc-300);
-  }
-  .hint { color: var(--zinc-400); font-size: 11.5px; }
-  .hint code { background: var(--zinc-900); padding: 1px 5px; border-radius: 5px; }
+/* ---------- buttons ---------- */
+.btn{display:flex;align-items:center;justify-content:center;gap:8px;padding:12px;border-radius:14px;
+  background:var(--panel);border:1px solid var(--line);color:var(--ink);
+  font:600 13.5px/1 system-ui,sans-serif;cursor:pointer;transition:.18s}
+.btn:hover{border-color:rgba(255,255,255,.24);background:var(--panel-2)}
+.btn svg{width:16px;height:16px;color:var(--muted)}
+.btn.primary{background:var(--grad);border-color:transparent;color:#04121a;
+  box-shadow:0 14px 30px -16px rgba(46,230,197,.9)}
+.btn.primary:hover{filter:brightness(1.07)}
+.btn.primary svg{color:#04121a}
+.btn:disabled{opacity:.55;cursor:wait}
+.actions{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.count{min-width:19px;height:19px;padding:0 5px;border-radius:99px;background:rgba(46,230,197,.16);
+  border:1px solid rgba(46,230,197,.35);color:var(--mint);font:700 10.5px/17px system-ui,sans-serif;text-align:center}
 
-  /* ---------- filter (black/whitelist) ---------- */
-  .seg { display: flex; gap: 6px; }
-  .seg-btn {
-    flex: 1; padding: 10px 0; border-radius: 12px; cursor: pointer; font: 600 13px system-ui, sans-serif;
-    background: var(--zinc-950); border: 1px solid var(--zinc-700); color: var(--zinc-400);
-  }
-  .seg-btn.active { border-color: var(--teal-500); color: var(--teal-300); background: color-mix(in srgb, var(--teal-500) 10%, var(--zinc-950)); }
-  .chips { display: flex; flex-wrap: wrap; gap: 6px; }
-  .chips:empty { display: none; }
-  .chip {
-    display: inline-flex; align-items: center; gap: 6px; padding: 4px 6px 4px 10px;
-    background: var(--zinc-900); border: 1px solid var(--zinc-700); border-radius: 999px;
-    font: 600 12px ui-monospace, monospace; color: var(--teal-300);
-  }
-  .chip button {
-    border: none; background: var(--zinc-800); color: var(--zinc-300); cursor: pointer;
-    width: 18px; height: 18px; border-radius: 50%; font-size: 11px; line-height: 1; padding: 0;
-  }
-  .chip button:hover { background: var(--zinc-700); color: var(--zinc-100); }
-  #filter-input { flex: 1; }
+/* ---------- google ---------- */
+.g-badge{flex:none;display:inline-flex;align-items:center;justify-content:center;width:19px;height:19px;
+  border-radius:50%;background:rgba(255,255,255,.05);border:1px solid var(--line-2)}
+.g-badge svg{width:11px;height:11px;display:block;filter:grayscale(1);opacity:.45}
+.g-badge.pass{border-color:rgba(46,230,197,.85);background:rgba(46,230,197,.16)}
+.g-badge.pass svg{filter:none;opacity:1}
+.g-badge.geo{border-color:rgba(255,184,77,.8);background:rgba(255,184,77,.14)}
+.g-badge.fail{border-color:rgba(255,95,126,.8);background:rgba(255,95,126,.14)}
+.g-badge.stale{border-style:dashed}
+.g-badge.busy{animation:blink 1.2s ease-in-out infinite}
+.gpanel{display:flex;flex-direction:column;gap:9px;padding:13px 15px}
+.gpanel .row{display:flex;align-items:center;gap:9px;font-size:12.5px;color:var(--muted)}
+.gpanel .row .txt{flex:1;min-width:0}
+.gpanel .row b{color:var(--ink);font-weight:650}
+.gpanel .meta{color:var(--dim)}
+.g-note{font-size:10.5px;line-height:1.55;color:var(--dim)}
+.g-note b{color:var(--muted);font-weight:650}
+.g-note a{color:#8fb8ff;text-decoration:none}
+.g-note a:hover{text-decoration:underline}
 
-  /* ---------- google badge ---------- */
-  .g-badge {
-    flex: none; display: inline-flex; align-items: center; justify-content: center;
-    width: 20px; height: 20px; border-radius: 999px; margin-left: 6px; vertical-align: -4px;
-    background: var(--zinc-900); border: 1px solid var(--zinc-700);
-  }
-  .g-badge svg { width: 12px; height: 12px; display: block; filter: grayscale(1); opacity: .5; }
-  .g-badge.pass { border-color: var(--teal-500); background: color-mix(in srgb, var(--teal-500) 18%, var(--zinc-950)); }
-  .g-badge.pass svg { filter: none; opacity: 1; }
-  .g-badge.geo { border-color: #f59e0b; background: color-mix(in srgb, #f59e0b 16%, var(--zinc-950)); }
-  .g-badge.fail { border-color: #ef4444; background: color-mix(in srgb, #ef4444 16%, var(--zinc-950)); }
-  .g-badge.stale { border-style: dashed; }
-  .g-badge.busy { animation: pulse 1.2s ease-in-out infinite; }
-  .g-line {
-    display: flex; align-items: center; justify-content: center; gap: 8px; flex-wrap: wrap;
-    font-size: 12px; color: var(--zinc-400); margin-top: 8px;
-  }
-  .g-line .g-badge { margin-left: 0; }
-  .g-line b { color: var(--zinc-200); font-weight: 600; }
-  .g-legend { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 11.5px; color: var(--zinc-400); margin-top: 8px; }
-  .g-legend .g-badge { margin-left: 0; }
-  .g-note { font-size: 11px; line-height: 1.5; color: var(--zinc-500); margin-top: 6px; }
-  .g-note b { color: var(--zinc-400); font-weight: 600; }
-  .g-note a { color: #60a5fa; text-decoration: none; }
-  .g-note a:hover { text-decoration: underline; }
+/* ---------- toast ---------- */
+#toast{position:fixed;left:50%;bottom:24px;transform:translate(-50%,8px);z-index:60;
+  max-width:min(22rem,calc(100vw - 32px));padding:11px 16px;border-radius:14px;font-size:12.5px;
+  background:rgba(18,24,44,.96);border:1px solid var(--line-2);color:var(--ink);
+  box-shadow:0 18px 44px rgba(0,0,0,.6);opacity:0;pointer-events:none;
+  transition:opacity .22s,transform .22s}
+#toast.show{opacity:1;transform:translate(-50%,0)}
+#toast.ok{border-color:rgba(46,230,197,.55)}
+#toast.err{border-color:rgba(255,95,126,.55)}
+/* ---------- sheets (rendered outside #app: backdrop-filter would clip them) ---------- */
+.modal{position:fixed;inset:0;z-index:40;display:flex;align-items:flex-end;justify-content:center}
+.modal[hidden]{display:none}
+.backdrop{position:absolute;inset:0;background:rgba(3,5,12,.74);backdrop-filter:blur(4px);animation:fade .22s ease}
+.sheet{position:relative;width:100%;max-width:26.5rem;max-height:min(86dvh,760px);
+  display:flex;flex-direction:column;border:1px solid var(--line-2);
+  border-radius:26px 26px 0 0;background:linear-gradient(180deg,#151b33,#090c18);
+  box-shadow:0 -24px 80px rgba(0,0,0,.75);animation:rise .28s cubic-bezier(.22,1,.36,1)}
+@media (min-height:780px) and (min-width:34rem){
+  .modal{align-items:center;padding:24px}
+  .sheet{border-radius:26px;border-bottom:1px solid var(--line-2)}
+}
+.handle{width:40px;height:4px;border-radius:99px;background:rgba(255,255,255,.18);margin:10px auto 0;flex:none}
+.sheet-head{display:flex;align-items:center;gap:8px;padding:14px 18px 12px;flex:none}
+.sheet-head h2{margin:0;font-size:15.5px;font-weight:700;letter-spacing:.2px}
+.sheet-head .spacer{flex:1}
+.sheet-body{overflow-y:auto;overscroll-behavior:contain;padding:4px 18px 24px;scrollbar-width:thin}
+.btn-sm{padding:7px 12px;border-radius:10px;background:var(--panel-2);border:1px solid var(--line-2);
+  color:var(--ink);font:600 12.5px system-ui,sans-serif;cursor:pointer;transition:.15s;white-space:nowrap}
+.btn-sm:hover{border-color:rgba(46,230,197,.5)}
+.btn-sm.primary{background:var(--grad);border-color:transparent;color:#04121a}
+.btn-sm:disabled{opacity:.55;cursor:wait}
+.x{flex:none;width:30px;height:30px;border-radius:50%;background:var(--panel-2);border:none;
+  color:var(--muted);font-size:13px;cursor:pointer;transition:.15s}
+.x:hover{color:var(--ink);background:rgba(255,255,255,.13)}
 
-  /* ---------- toast ---------- */
-  #toast {
-    position: fixed; left: 50%; bottom: 26px; transform: translateX(-50%); z-index: 60;
-    max-width: 22rem; padding: 10px 16px; border-radius: 12px; font-size: 13px;
-    background: var(--zinc-800); border: 1px solid var(--zinc-700); color: var(--zinc-100);
-    box-shadow: 0 8px 24px rgb(0 0 0 / .45);
-  }
-  #toast.ok { border-color: var(--teal-500); }
+/* ---------- server list ---------- */
+.srv{display:flex;align-items:center;gap:12px;width:100%;padding:12px 10px;border-radius:13px;
+  border:1px solid transparent;background:none;color:inherit;font:inherit;text-align:left;
+  cursor:pointer;transition:.15s}
+.srv:hover{background:var(--panel);border-color:var(--line)}
+.srv[data-last="1"]{background:linear-gradient(90deg,rgba(46,230,197,.09),transparent 72%);
+  border-color:rgba(46,230,197,.22)}
+.srv .s-main{min-width:0;flex:1;display:flex;flex-direction:column;gap:2px}
+.srv .s-name{display:flex;align-items:center;gap:6px;font-size:13.5px;font-weight:650;min-width:0}
+.srv .s-name .h{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-variant-numeric:tabular-nums}
+.srv .s-name .p{color:var(--dim);font-weight:500;font-variant-numeric:tabular-nums}
+.srv .s-prof{font-size:11px;color:var(--dim);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.srv .s-lat{flex:none;font-size:11.5px;font-weight:750;color:var(--dim);font-variant-numeric:tabular-nums}
+.srv .s-lat.ok{color:var(--teal)}
+.chip-last{flex:none;font-size:8.5px;letter-spacing:.9px;text-transform:uppercase;color:var(--mint);
+  border:1px solid rgba(46,230,197,.4);border-radius:99px;padding:1px 6px;background:rgba(46,230,197,.1)}
+.empty{color:var(--muted);font-size:12.5px;text-align:center;padding:22px 0}
+.skip{font-size:11.5px;color:var(--muted);padding:7px 2px;border-bottom:1px dashed var(--line);
+  display:flex;gap:7px}
+.skip b{color:var(--amber);font-weight:600}
+.legend{display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin-top:14px;padding-top:12px;
+  border-top:1px solid var(--line);font-size:11px;color:var(--dim)}
+.legend .g-badge{width:16px;height:16px}
+.legend .g-badge svg{width:9px;height:9px}
+.legend .btn-sm{margin-left:auto;padding:5px 10px}
+/* ---------- settings ---------- */
+.tabs{display:flex;gap:4px;margin:0 18px 12px;padding:4px;border-radius:14px;flex:none;
+  background:rgba(0,0,0,.35);border:1px solid var(--line)}
+.tab{flex:1;padding:8px 0;border-radius:11px;border:none;background:none;color:var(--muted);
+  font:600 12px system-ui,sans-serif;cursor:pointer;transition:.18s}
+.tab.active{background:var(--panel-2);color:var(--ink);box-shadow:inset 0 1px 0 rgba(255,255,255,.1)}
+.field{display:block;font-size:10px;letter-spacing:1.1px;text-transform:uppercase;color:var(--dim);margin-bottom:13px}
+.field input{display:block;width:100%;margin-top:6px;padding:11px 13px;border-radius:12px;
+  background:rgba(0,0,0,.35);border:1px solid var(--line-2);color:var(--ink);
+  font:14px/1.3 system-ui,sans-serif;letter-spacing:0;text-transform:none;transition:.18s}
+.field input::placeholder{color:#4d5470}
+.field input:focus{outline:none;border-color:rgba(46,230,197,.7);box-shadow:0 0 0 3px rgba(46,230,197,.13)}
+.field .hint{display:block;margin-top:6px;font-size:10.5px;letter-spacing:0;text-transform:none;color:var(--dim)}
+.check{display:flex;align-items:flex-start;gap:11px;font-size:12px;line-height:1.45;color:var(--muted);
+  cursor:pointer;padding:8px 0}
+.check input{appearance:none;flex:none;width:38px;height:22px;border-radius:99px;margin:0;cursor:pointer;
+  background:rgba(255,255,255,.14);position:relative;transition:.2s}
+.check input::after{content:"";position:absolute;top:3px;left:3px;width:16px;height:16px;border-radius:50%;
+  background:#fff;transition:.2s}
+.check input:checked{background:linear-gradient(135deg,var(--teal),var(--violet))}
+.check input:checked::after{left:19px}
+.check b{color:var(--ink);font-weight:650}
+.fineprint{font-size:10.5px;line-height:1.55;color:var(--dim);margin:2px 0 14px}
+.fineprint code{background:rgba(255,255,255,.07);padding:1px 5px;border-radius:5px;font-size:10px}
+.msg{font-size:11.5px;margin-left:9px}
+.msg.ok{color:var(--mint)}
+.msg.err{color:var(--red)}
+.row{display:flex;align-items:center;gap:9px;flex-wrap:wrap}
+.stack{display:flex;flex-direction:column;gap:10px}
+.divider{height:1px;background:var(--line);margin:14px 0}
+.sec-status{display:flex;align-items:center;gap:9px;padding:12px 14px;border-radius:14px;
+  background:var(--panel);border:1px solid var(--line);font-size:12.5px;color:var(--muted)}
+.sec-status .key{width:8px;height:8px;border-radius:50%;background:var(--dim);flex:none}
+.sec-status.on .key{background:var(--teal);box-shadow:0 0 9px var(--teal)}
+.sec-status b{color:var(--ink);font-weight:650}
+
+/* ---------- filter ---------- */
+.seg{display:flex;gap:6px;padding:4px;border-radius:14px;background:rgba(0,0,0,.32);border:1px solid var(--line)}
+.seg-btn{flex:1;padding:9px 0;border-radius:10px;background:none;border:none;color:var(--muted);
+  font:600 12.5px system-ui,sans-serif;cursor:pointer;transition:.16s}
+.seg-btn.active{background:var(--panel-2);color:var(--mint);box-shadow:inset 0 1px 0 rgba(255,255,255,.1)}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin:12px 0 2px}
+.chips:empty{display:none}
+.chip{display:inline-flex;align-items:center;gap:7px;padding:4px 6px 4px 10px;border-radius:99px;
+  background:rgba(46,230,197,.08);border:1px solid rgba(46,230,197,.28);
+  font:600 11.5px ui-monospace,SFMono-Regular,monospace;color:var(--mint)}
+.chip button{width:17px;height:17px;border-radius:50%;border:none;padding:0;cursor:pointer;
+  background:rgba(255,255,255,.1);color:var(--muted);font-size:10px;line-height:1}
+.chip button:hover{background:rgba(255,255,255,.2);color:var(--ink)}
+
+/* ---------- logs ---------- */
+#log{height:300px;overflow-y:auto;margin:2px 0 12px;padding:12px 14px;border-radius:14px;
+  background:rgba(0,0,0,.42);border:1px solid var(--line);white-space:pre-wrap;word-break:break-all;
+  font:11px/1.5 ui-monospace,SFMono-Regular,"JetBrains Mono",monospace;color:#a9b2cf;scrollbar-width:thin}
+
+/* ---------- unlock sheet ---------- */
+.sheet.narrow{max-width:24rem}
+.unlock{display:flex;flex-direction:column;align-items:center;text-align:center;gap:4px;padding:4px 4px 8px}
+.unlock .seal{width:56px;height:56px;border-radius:19px;display:grid;place-items:center;margin-bottom:8px;
+  background:linear-gradient(160deg,rgba(46,230,197,.22),rgba(139,123,255,.22));
+  border:1px solid var(--line-2);color:var(--teal);box-shadow:0 14px 34px -14px rgba(46,230,197,.7)}
+.unlock .seal svg{width:25px;height:25px}
+.unlock h2{margin:0;font-size:17px;font-weight:700}
+.unlock p{margin:4px 0 0;font-size:12px;line-height:1.55;color:var(--muted);max-width:19rem}
+.linkish{display:block;width:100%;margin-top:10px;padding:8px;background:none;border:none;
+  color:var(--muted);font:600 12px system-ui,sans-serif;cursor:pointer;text-decoration:underline;
+  text-underline-offset:3px}
+.linkish:hover{color:var(--ink)}
+
+/* ---------- footer ---------- */
+.appfoot{margin-top:auto;padding-top:12px;display:flex;align-items:center;justify-content:center;gap:8px;
+  font-size:9.5px;letter-spacing:1.7px;text-transform:uppercase;color:var(--dim);opacity:.8}
+.appfoot .pulse{width:5px;height:5px;border-radius:50%;background:var(--teal);opacity:.65;
+  box-shadow:0 0 9px rgba(46,230,197,.8)}
+
+/* concentric inner ring on the orb for depth */
+.orb::after{content:"";position:absolute;inset:13px;border-radius:50%;pointer-events:none;
+  border:1px solid rgba(255,255,255,.06)}
+
+/* ---------- motion ---------- */
+@keyframes spin{to{transform:rotate(360deg)}}
+@keyframes blink{50%{opacity:.35}}
+@keyframes ripple{0%{transform:scale(.92);opacity:.55}100%{transform:scale(1.16);opacity:0}}
+@keyframes rise{from{transform:translateY(26px);opacity:.4}}
+@keyframes fade{from{opacity:0}}
+@keyframes drift-a{50%{transform:translate(6vmax,4vmax) scale(1.08)}}
+@keyframes drift-b{50%{transform:translate(-5vmax,6vmax) scale(1.12)}}
+@keyframes drift-c{50%{transform:translate(4vmax,-5vmax) scale(1.06)}}
+@media (prefers-reduced-motion:reduce){
+  *,*::before,*::after{animation-duration:.001ms !important;animation-iteration-count:1 !important;
+    transition-duration:.001ms !important}
+}
 </style>
 </head>
 <body>
-<div id="app">
+
+<div class="aurora" aria-hidden="true"><i></i><i></i><i></i></div>
+
+<div id="app" data-state="idle">
   <header>
-    <img src="/icon.svg" alt="ovpnc">
-    <h1>ovpnc</h1>
-    <div class="pill"><span class="dot" id="dot"></span><span class="txt" id="status-text">Idle</span></div>
+    <div class="brand">
+      <img src="/icon.svg" alt="">
+      <div><b>ovpnc</b><span>the quiet route</span></div>
+    </div>
+    <div class="pill" title="Connection state">
+      <span class="dot"></span><span class="txt" id="status-text" aria-live="polite">Idle</span>
+    </div>
   </header>
 
   <main>
-    <section class="connect-card">
-      <div>
-        <div id="conn-title">Not connected</div>
-        <div id="conn-sub">Tap Connect for the fastest server, or pick one from Servers.</div>
-        <div class="g-line" id="conn-google" hidden>
-          <span class="g-badge" id="conn-g"></span>
-          <span id="conn-g-text"></span>
-          <button class="btn-sm" id="btn-gtest">Re-test</button>
-        </div>
-        <div class="g-note" id="conn-g-note" hidden>
-          Exit IP only. If Gemini, Flow or Antigravity still refuse you, that's the country on your
-          <a href="https://policies.google.com/terms" target="_blank" rel="noopener">Google Terms of Service</a>
-          page — not the server. A tunnel can't change it.
-        </div>
+    <section class="hero">
+      <div class="orb-wrap">
+        <div class="rings" aria-hidden="true"><i></i><i></i><i></i></div>
+        <span class="orb-spin" aria-hidden="true"></span>
+        <button id="btn-main" class="orb" type="button" aria-label="Connect">
+          <span id="orb-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
+            stroke-width="1.7" stroke-linecap="round"><path d="M12 3.5v8.8"/><path
+            d="M6.7 6.9a7.6 7.6 0 1 0 10.6 0"/></svg></span>
+          <span class="lbl" id="orb-label">Connect</span>
+        </button>
       </div>
-      <button id="btn-main" class="btn-main">Connect</button>
+      <div class="hero-copy">
+        <h2 id="conn-title">Ready when you are</h2>
+        <p id="conn-sub">Profiles are read locally. Nothing leaves this machine until you connect.</p>
+      </div>
     </section>
 
-    <div class="quick-row">
-      <button id="btn-servers" class="btn-quick">Servers <span class="badge" id="srv-badge" hidden>0</span></button>
-      <button id="btn-settings" class="btn-quick">Settings</button>
+    <button id="servercard" class="card target" type="button">
+      <span class="ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
+        stroke-width="1.6" stroke-linecap="round"><circle cx="12" cy="12" r="8.6"/><path
+        d="M3.4 12h17.2M12 3.4c2.4 2.6 2.4 14.6 0 17.2M12 3.4c-2.4 2.6-2.4 14.6 0 17.2"/></svg></span>
+      <span class="body">
+        <span class="eyebrow" id="sc-eyebrow">Last used server</span>
+        <span class="name" id="sc-name">Choose a server</span>
+        <span class="sub" id="sc-sub">Or let ovpnc pick the fastest one</span>
+      </span>
+      <span class="chev" aria-hidden="true">›</span>
+    </button>
+
+    <section class="stats" aria-label="Connection details">
+      <div class="tile"><span class="k" id="k-server">Server</span><span class="v" id="st-server">—</span></div>
+      <div class="tile"><span class="k" id="k-lat">Latency</span><span class="v" id="st-lat">—</span></div>
+      <div class="tile"><span class="k" id="k-up">Uptime</span><span class="v" id="st-up">—</span></div>
+      <div class="tile"><span class="k" id="k-g">Google</span><span class="v" id="st-g">—</span></div>
+    </section>
+
+    <section class="card gpanel" id="gpanel" hidden>
+      <div class="row">
+        <span class="g-badge" id="conn-g" aria-hidden="true"></span>
+        <span class="txt" id="conn-g-text">Google: not tested yet</span>
+        <button id="btn-gtest" class="btn-sm" type="button">Re-test</button>
+      </div>
+      <p class="g-note" id="conn-g-note" hidden>
+        This measures Google's <b>exit-IP gate</b> only. Gemini, Flow and Antigravity also require a
+        supported country on your <a href="https://policies.google.com/terms" target="_blank"
+        rel="noopener">Google Terms of Service</a> page — a tunnel cannot change that.
+      </p>
+    </section>
+
+    <div class="actions">
+      <button id="btn-servers" class="btn" type="button">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round">
+          <rect x="3" y="4" width="18" height="6" rx="2"/><rect x="3" y="14" width="18" height="6" rx="2"/>
+          <path d="M7 7h.01M7 17h.01"/></svg>
+        Servers <span class="count" id="srv-badge" hidden>0</span>
+      </button>
+      <button id="btn-settings" class="btn" type="button">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round">
+          <path d="M4 7h9M17 7h3M4 17h3M11 17h9"/>
+          <circle cx="15" cy="7" r="2.2"/><circle cx="9" cy="17" r="2.2"/></svg>
+        Settings
+      </button>
     </div>
+
+    <p class="g-note" style="text-align:center;padding:0 8px">
+      Local only — the API listens on <b>127.0.0.1</b>. Your VPN password is stored in
+      <code>~/.config/ovpnc</code> with mode 0600.
+    </p>
+
+    <footer class="appfoot" aria-hidden="true">
+      <span class="pulse"></span> local · private · yours
+    </footer>
   </main>
-
-  <!-- ===== Servers bottom sheet ===== -->
-  <div id="modal-servers" class="modal" hidden>
-    <div class="backdrop" data-close></div>
-    <div class="sheet">
-      <div class="sheet-head">
-        <h2>Choose a server</h2>
-        <div class="spacer"></div>
-        <button id="btn-rescan" class="btn-sm">Rescan</button>
-        <button id="btn-ping" class="btn-sm primary">Ping all</button>
-        <button class="x" data-close>✕</button>
-      </div>
-      <div class="sheet-body">
-        <div id="skipped"></div>
-        <div id="server-list"><div class="empty">Loading profiles…</div></div>
-        <div class="g-legend">
-          <span class="g-badge pass" id="lg-pass"></span> Google IP ok
-          <span class="g-badge geo" id="lg-geo"></span> sees Iran
-          <span class="g-badge fail" id="lg-fail"></span> blocked
-          <span class="g-badge" id="lg-none"></span> not tested
-          <button class="btn-sm" id="btn-gforget" style="margin-left:auto">Forget</button>
-        </div>
-        <div class="g-note">
-          The badge tests your <b>exit IP</b>. Gemini, Flow and Antigravity also require a supported
-          <a href="https://policies.google.com/terms" target="_blank" rel="noopener">account country</a>,
-          which a VPN cannot change.
-        </div>
-        <div class="hint">
-          Sorted fastest-first after “Ping all”. Tapping a server connects to it. The G badge is
-          filled in ~3 s after a connection is up (Google judges your exit IP), and remembered per server.
-        </div>
-      </div>
-    </div>
-  </div>
-
-  <!-- ===== Settings bottom sheet ===== -->
-  <div id="modal-settings" class="modal" hidden>
-    <div class="backdrop" data-close></div>
-    <div class="sheet">
-      <div class="sheet-head">
-        <h2>Settings</h2>
-        <div class="spacer"></div>
-        <button class="x" data-close>✕</button>
-      </div>
-      <div class="tabs">
-        <button class="tab active" data-tab="setup">Setup</button>
-        <button class="tab" data-tab="filter">Filter</button>
-        <button class="tab" data-tab="logs">Logs</button>
-      </div>
-      <div class="sheet-body">
-        <div id="tab-setup">
-          <label class="field">Profiles folder (scanned recursively for .ovpn files)
-            <input id="profiles-dir" placeholder="~/ovpn">
-          </label>
-          <label class="field">VPN username
-            <input id="username" autocomplete="off">
-          </label>
-          <label class="field">VPN password — leave empty to keep the saved one
-            <input id="password" type="password" autocomplete="new-password" placeholder="••••••••">
-          </label>
-          <div style="display:flex;align-items:center">
-            <button id="btn-save" class="btn-sm primary">Save settings</button>
-            <span id="setup-msg" class="msg"></span>
-          </div>
-        </div>
-        <div id="tab-filter" hidden>
-          <div class="seg" id="filter-modes">
-            <button class="seg-btn" data-mode="off">Off</button>
-            <button class="seg-btn" data-mode="blacklist">Blacklist</button>
-            <button class="seg-btn" data-mode="whitelist">Whitelist</button>
-          </div>
-          <div class="hint" style="margin:8px 0 10px">
-            <b>Blacklist:</b> matching sites bypass the VPN. <b>Whitelist:</b> ONLY matching
-            sites go through the VPN. Wildcards like <code>*.ir</code>, <code>*.google.com</code>,
-            <code>*.*:3000</code>; a plain domain (<code>yahoo.com</code>) covers its subdomains too.
-          </div>
-          <div id="filter-rules" class="chips"></div>
-          <div style="display:flex;gap:8px;margin-top:10px">
-            <input id="filter-input" placeholder="e.g. *.ir  or  *.*:3000" autocomplete="off" style="margin-top:0">
-            <button id="btn-filter-add" class="btn-sm primary">Add</button>
-          </div>
-          <span id="filter-msg" class="msg"></span>
-        </div>
-        <div id="tab-logs" hidden>
-          <pre id="log"></pre>
-          <div style="display:flex;align-items:center;gap:8px">
-            <button id="btn-clearlog" class="btn-sm">Clear</button>
-            <span class="hint">auto-follows while visible</span>
-          </div>
-        </div>
-      </div>
-    </div>
-  </div>
-
-  <div id="toast" hidden></div>
 </div>
 
+<!-- ===== servers ===== -->
+<div id="modal-servers" class="modal" hidden role="dialog" aria-modal="true" aria-label="Choose a server">
+  <div class="backdrop" data-close></div>
+  <div class="sheet">
+    <div class="handle" aria-hidden="true"></div>
+    <div class="sheet-head">
+      <h2>Servers</h2>
+      <div class="spacer"></div>
+      <button id="btn-rescan" class="btn-sm" type="button">Rescan</button>
+      <button id="btn-ping" class="btn-sm primary" type="button">Ping all</button>
+      <button class="x" data-close type="button" aria-label="Close">✕</button>
+    </div>
+    <div class="sheet-body">
+      <div id="skipped"></div>
+      <div id="server-list"><div class="empty">Loading profiles…</div></div>
+      <div class="legend">
+        <span class="g-badge pass" id="lg-pass"></span> IP ok
+        <span class="g-badge geo" id="lg-geo"></span> sees Iran
+        <span class="g-badge fail" id="lg-fail"></span> blocked
+        <span class="g-badge" id="lg-none"></span> untested
+        <button class="btn-sm" id="btn-gforget" type="button">Forget</button>
+      </div>
+      <p class="g-note" style="margin-top:10px">
+        Sorted fastest-first after a ping. Tap a server to connect — the badge fills in about 3 s after
+        the tunnel is up and is remembered per server. Badges describe the <b>IP gate</b> only.
+      </p>
+    </div>
+  </div>
+</div>
+<!-- ===== settings ===== -->
+<div id="modal-settings" class="modal" hidden role="dialog" aria-modal="true" aria-label="Settings">
+  <div class="backdrop" data-close></div>
+  <div class="sheet">
+    <div class="handle" aria-hidden="true"></div>
+    <div class="sheet-head">
+      <h2>Settings</h2>
+      <div class="spacer"></div>
+      <button class="x" data-close type="button" aria-label="Close">✕</button>
+    </div>
+    <div class="tabs" role="tablist">
+      <button class="tab active" data-tab="setup" type="button" role="tab">Setup</button>
+      <button class="tab" data-tab="security" type="button" role="tab">Security</button>
+      <button class="tab" data-tab="filter" type="button" role="tab">Filter</button>
+      <button class="tab" data-tab="logs" type="button" role="tab">Logs</button>
+    </div>
+    <div class="sheet-body">
+      <div id="tab-setup">
+        <label class="field">Profiles folder
+          <input id="profiles-dir" placeholder="~/ovpn" autocomplete="off" spellcheck="false">
+          <span class="hint">Scanned recursively for .ovpn files.</span>
+        </label>
+        <label class="field">VPN username
+          <input id="username" autocomplete="off" spellcheck="false">
+        </label>
+        <label class="field">VPN password
+          <input id="password" type="password" autocomplete="new-password" placeholder="••••••••">
+          <span class="hint">Leave empty to keep the saved one.</span>
+        </label>
+        <div class="row">
+          <button id="btn-save" class="btn-sm primary" type="button">Save</button>
+          <span id="setup-msg" class="msg"></span>
+        </div>
+      </div>
+
+      <div id="tab-security" hidden>
+        <div class="sec-status" id="sec-status">
+          <span class="key"></span>
+          <span id="sec-status-text">No root password saved — ovpnc will ask when you connect.</span>
+        </div>
+        <p class="fineprint" style="margin-top:12px">
+          openvpn needs root to create the <code>tun</code> device. Save your computer login password
+          once and connecting will not stop to ask again. It lives in
+          <code>~/.config/ovpnc/root.json</code> with mode <code>0600</code>, encrypted with a key tied
+          to this machine. <b>Anyone who can run programs as your user can recover it</b> — only save it
+          on a machine you trust.
+        </p>
+        <div class="row">
+          <button id="btn-root-save" class="btn-sm primary" type="button">Save password…</button>
+          <button id="btn-root-forget" class="btn-sm" type="button">Forget</button>
+          <span id="sec-msg" class="msg"></span>
+        </div>
+        <div class="divider"></div>
+        <p class="g-note">
+          Prefer to store nothing? Choose <b>Use the system password dialog</b> in the unlock sheet and
+          ovpnc asks polkit (pkexec) on every connect instead.
+        </p>
+      </div>
+
+      <div id="tab-filter" hidden>
+        <div class="seg" id="filter-modes">
+          <button class="seg-btn" data-mode="off" type="button">Off</button>
+          <button class="seg-btn" data-mode="blacklist" type="button">Blacklist</button>
+          <button class="seg-btn" data-mode="whitelist" type="button">Whitelist</button>
+        </div>
+        <p class="g-note" style="margin:10px 0 0">
+          <b>Blacklist:</b> matching sites bypass the VPN. <b>Whitelist:</b> ONLY matching sites use
+          the VPN. Wildcards like <code>*.ir</code>, <code>*.google.com</code>, <code>*.*:3000</code>;
+          a plain domain (<code>yahoo.com</code>) covers its subdomains too.
+        </p>
+        <div id="filter-rules" class="chips"></div>
+        <div class="row" style="margin-top:10px;flex-wrap:nowrap">
+          <input id="filter-input" placeholder="*.ir" autocomplete="off" spellcheck="false"
+            style="flex:1;padding:10px 12px;border-radius:12px;background:rgba(0,0,0,.35);
+            border:1px solid var(--line-2);color:var(--ink);font:13px system-ui">
+          <button id="btn-filter-add" class="btn-sm primary" type="button">Add</button>
+        </div>
+        <span id="filter-msg" class="msg" style="margin-left:0"></span>
+      </div>
+
+      <div id="tab-logs" hidden>
+        <pre id="log"></pre>
+        <div class="row">
+          <button id="btn-clearlog" class="btn-sm" type="button">Clear</button>
+          <span class="g-note">auto-follows while this tab is open</span>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+<!-- ===== unlock (root password) ===== -->
+<div id="modal-unlock" class="modal" hidden role="dialog" aria-modal="true" aria-label="Unlock root access">
+  <div class="backdrop" data-close></div>
+  <div class="sheet narrow">
+    <div class="handle" aria-hidden="true"></div>
+    <div class="sheet-body">
+      <div class="unlock">
+        <span class="seal" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
+          stroke-width="1.6" stroke-linecap="round"><rect x="4.5" y="10.5" width="15" height="10" rx="3"/>
+          <path d="M8.2 10.5V8a3.8 3.8 0 0 1 7.6 0v2.5"/><path d="M12 14.6v2"/></svg></span>
+        <h2 id="unlock-title">Unlock the tunnel</h2>
+        <p id="unlock-sub">openvpn needs root to create the tun device.</p>
+      </div>
+      <label class="field">Computer password
+        <input id="root-password" type="password" autocomplete="current-password" placeholder="••••••••">
+      </label>
+      <label class="check">
+        <input id="root-remember" type="checkbox" checked>
+        <span><b>Remember on this computer</b><br>
+          Keeps it in <code>~/.config/ovpnc/root.json</code> (0600, encrypted for this machine) so a
+          restart never asks again.</span>
+      </label>
+      <p class="fineprint">
+        Your password never leaves this machine and is never written to the logs. It is protected from
+        plain view, but anyone who can run programs as your user could recover it.
+      </p>
+      <button id="btn-unlock" class="btn primary" type="button" style="width:100%">Unlock &amp; connect</button>
+      <button id="btn-unlock-pkexec" class="linkish" type="button">Use the system password dialog instead</button>
+      <p id="unlock-msg" class="msg" style="margin:10px 0 0;text-align:center"></p>
+    </div>
+  </div>
+</div>
+
+
+
+
+<div id="toast" role="status" aria-live="polite"></div>
+
 <script>
+"use strict";
+
 const $ = (id) => document.getElementById(id);
+const app = $("app");
+
+/* ---------- icons ---------- */
+const G_ICON = `<svg viewBox="0 0 48 48" aria-hidden="true">
+  <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/>
+  <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/>
+  <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/>
+  <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/>
+</svg>`;
+const ICON_POWER = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"
+  stroke-linecap="round"><path d="M12 3.5v8.8"/><path d="M6.7 6.9a7.6 7.6 0 1 0 10.6 0"/></svg>`;
+const ICON_STOP = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"
+  stroke-linejoin="round"><rect x="6.5" y="6.5" width="11" height="11" rx="2.6"/></svg>`;
+
+/* ---------- state ---------- */
 let entries = [];
-let latency = {};          // "host:port" -> {ok, ms, error}
+let latency = {};            // "host:port" -> {ok, ms, error}
+let lastChoice = null;       // remembered server from the server config
+let hasSavedRootPw = false;
+let pending = null;          // target waiting for the root password
+let conn = null;             // last connection summary
 let logNext = 0;
 let logsVisible = false;
 let followLog = true;
@@ -360,18 +624,15 @@ let toastTimer = null;
 
 /* ---------- google badges ---------- */
 const GOOGLE_TTL_MS = 7 * 24 * 60 * 60 * 1000; // mirrors GOOGLE_CACHE_TTL_MS in lib.js
-const G_ICON = `<svg viewBox="0 0 48 48" aria-hidden="true">
-  <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/>
-  <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/>
-  <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/>
-  <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/>
-</svg>`;
-let googleChecks = {};     // "host:port" -> {verdict, country, detail, reasons, checkedAt}
-// A badge only speaks about Google's IP gate; account eligibility (Gemini, Flow,
-// Antigravity) is decided by the country on the account's Terms of Service page.
+let googleChecks = {};       // "host:port" -> {verdict, country, detail, reasons, checkedAt}
+let googleBusyKey = null;
+let lastGoogleStamp = 0;
+// A badge only speaks about Google's IP gate; account eligibility is separate.
 const G_SCOPE = "IP check only — Google AI apps also require a supported account country";
-let googleBusyKey = null;  // server currently being re-tested
-let lastGoogleStamp = 0;   // last checkedAt rendered, to avoid needless re-renders
+
+/* ---------- tiny helpers ---------- */
+const esc = (s) =>
+  String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
 function ago(ts) {
   const s = Math.max(0, Math.round((Date.now() - ts) / 1000));
@@ -381,63 +642,568 @@ function ago(ts) {
   return `${Math.round(s / 86400)} d ago`;
 }
 
-function gBadgeHtml(key) {
-  const c = googleChecks[key];
-  const busy = googleBusyKey === key ? " busy" : "";
-  if (!c || !c.verdict) {
-    return `<span class="g-badge${busy}" title="Not tested yet — connect to this server and the badge fills in automatically">${G_ICON}</span>`;
-  }
-  const stale = Date.now() - (c.checkedAt || 0) > GOOGLE_TTL_MS;
-  const label =
-    { pass: "Google accepts this IP", geo: "Google sees Iran", fail: "Google blocked" }[c.verdict] || c.verdict;
-  const title = `${c.detail || label}\n${(c.reasons || []).join("\n")}\nchecked ${ago(c.checkedAt || Date.now())}${stale ? " (stale)" : ""}\n${G_SCOPE}`;
-  return `<span class="g-badge ${c.verdict}${stale ? " stale" : ""}${busy}" aria-label="${label}" title="${title.replace(/"/g, "&quot;")}">${G_ICON}</span>`;
+function fmtUptime(ms) {
+  const total = Math.max(0, Math.floor(ms / 1000));
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  return h ? `${h}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}` : `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
 }
 
+const keyOf = (e) => `${e.host}:${e.port}`;
+const fmtLat = (l) => (l ? (l.ok ? `${l.ms} ms` : "timeout") : "—");
 
 async function api(path, opts) {
   const res = await fetch(path, opts);
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || res.statusText);
+  if (!res.ok) {
+    const err = new Error(data.error || res.statusText);
+    err.status = res.status;
+    err.data = data;
+    throw err;
+  }
   return data;
 }
 
-function toast(msg, ok = false) {
+function toast(msg, kind = "") {
   const el = $("toast");
   el.textContent = msg;
-  el.className = ok ? "ok" : "";
-  el.hidden = false;
+  el.className = `show ${kind}`.trim();
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => (el.hidden = true), 3200);
+  toastTimer = setTimeout(() => {
+    el.className = kind;
+  }, 3400);
 }
 
-/* ---------- modals ---------- */
-function openModal(id) { $(id).hidden = false; }
-function closeModal(id) { $(id).hidden = true; }
-for (const m of document.querySelectorAll(".modal")) {
-  for (const el of m.querySelectorAll("[data-close]")) {
-    el.onclick = () => (m.hidden = true);
+/* ---------- sheets ---------- */
+function openModal(id) {
+  $(id).hidden = false;
+}
+function closeModal(id) {
+  $(id).hidden = true;
+  if (id === "modal-unlock") {
+    pending = null;
+    $("root-password").value = "";
+    $("unlock-msg").textContent = "";
+  }
+}
+for (const modal of document.querySelectorAll(".modal")) {
+  for (const el of modal.querySelectorAll("[data-close]")) {
+    el.addEventListener("click", () => closeModal(modal.id));
   }
 }
 document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape") for (const m of document.querySelectorAll(".modal")) m.hidden = true;
+  if (e.key === "Escape") for (const m of document.querySelectorAll(".modal")) if (!m.hidden) closeModal(m.id);
 });
 
-$("btn-servers").onclick = () => { openModal("modal-servers"); if (!entries.length) rescan(); };
-$("btn-settings").onclick = () => openModal("modal-settings");
-
-/* settings tabs */
-for (const t of document.querySelectorAll(".tab")) {
-  t.onclick = () => {
-    for (const o of document.querySelectorAll(".tab")) o.classList.toggle("active", o === t);
-    for (const id of ["setup", "filter", "logs"]) $(`tab-${id}`).hidden = t.dataset.tab !== id;
-    logsVisible = t.dataset.tab === "logs";
-    if (logsVisible) { followLog = true; $("log").scrollTop = $("log").scrollHeight; }
-    if (t.dataset.tab === "filter") loadFilter();
-  };
+function activateTab(name) {
+  for (const t of document.querySelectorAll(".tab")) t.classList.toggle("active", t.dataset.tab === name);
+  for (const id of ["setup", "security", "filter", "logs"]) $(`tab-${id}`).hidden = name !== id;
+  logsVisible = name === "logs";
+  if (logsVisible) {
+    followLog = true;
+    $("log").scrollTop = $("log").scrollHeight;
+  }
+  if (name === "filter") loadFilter();
+  if (name === "security") renderSecurity();
+}
+for (const t of document.querySelectorAll(".tab")) t.addEventListener("click", () => activateTab(t.dataset.tab));
+/* ---------- rendering: google ---------- */
+function gBadgeHtml(key) {
+  const c = googleChecks[key];
+  const busy = googleBusyKey === key ? " busy" : "";
+  if (!c || !c.verdict) {
+    return `<span class="g-badge${busy}" title="Not tested yet — connect and it fills in automatically">${G_ICON}</span>`;
+  }
+  const stale = Date.now() - (c.checkedAt || 0) > GOOGLE_TTL_MS;
+  const label = { pass: "Google accepts this IP", geo: "Google sees Iran", fail: "Google blocked" }[c.verdict] || c.verdict;
+  const title = `${c.detail || label}\n${(c.reasons || []).join("\n")}\nchecked ${ago(c.checkedAt || Date.now())}${
+    stale ? " (stale)" : ""
+  }\n${G_SCOPE}`;
+  return `<span class="g-badge ${c.verdict}${stale ? " stale" : ""}${busy}" role="img" aria-label="${esc(label)}"
+    title="${esc(title)}">${G_ICON}</span>`;
 }
 
-/* ---------- filter (blacklist / whitelist) ---------- */
+/* ---------- rendering: connection ---------- */
+function renderGoogleLine(c) {
+  const panel = $("gpanel");
+  if (!c || !c.connected) {
+    panel.hidden = true;
+    return;
+  }
+  panel.hidden = false;
+  const g = c.google;
+  const stale = Boolean(g) && Date.now() - (g.checkedAt || 0) > GOOGLE_TTL_MS;
+  const badge = $("conn-g");
+  badge.innerHTML = G_ICON;
+  badge.className = `g-badge ${g?.verdict || ""}${stale ? " stale" : ""}${c.googleChecking ? " busy" : ""}`;
+  $("btn-gtest").disabled = Boolean(c.googleChecking);
+  $("btn-gtest").textContent = c.googleChecking ? "Testing…" : "Re-test";
+  $("conn-g-note").hidden = !g?.verdict || g.verdict === "fail";
+  $("conn-g-text").innerHTML = g
+    ? `${esc(g.detail || "")} <span class="meta">· ${ago(g.checkedAt)}${stale ? " (stale)" : ""}</span>`
+    : c.googleChecking
+      ? "Testing Google…"
+      : "Google: not tested yet";
+}
+
+function renderStats(c) {
+  const active = Boolean(c && c.running);
+  const kServer = $("k-server");
+  const kLat = $("k-lat");
+  const kUp = $("k-up");
+  const server = $("st-server");
+  const lat = $("st-lat");
+  const up = $("st-up");
+  const g = $("st-g");
+
+  if (active) {
+    kServer.textContent = "Server";
+    kLat.textContent = "Latency";
+    kUp.textContent = "Uptime";
+    server.textContent = `${c.host}:${c.port}`;
+    const l = latency[`${c.host}:${c.port}`];
+    lat.textContent = l ? fmtLat(l) : "—";
+    lat.className = l && l.ok ? "v good" : "v";
+    up.textContent = c.connected && c.startedAt ? fmtUptime(Date.now() - c.startedAt) : "…";
+  } else {
+    // Idle: describe the library instead of showing four dashes.
+    kServer.textContent = "Profiles";
+    kLat.textContent = "Servers";
+    kUp.textContent = "Last used";
+    server.textContent = entries.length ? String(new Set(entries.map((e) => e.file)).size) : "—";
+    lat.textContent = entries.length ? String(entries.length) : "—";
+    lat.className = "v";
+    up.textContent = lastChoice && lastChoice.at ? ago(lastChoice.at) : "—";
+  }
+  server.className = "v";
+  up.className = "v";
+
+  const t = active ? { host: c.host, port: c.port } : targetEntry();
+  const cached = t ? googleChecks[keyOf(t)] : null;
+  const verdict = active ? c.google?.verdict : cached?.verdict;
+  const word = { pass: "ok", geo: "Iran IP", fail: "blocked" }[verdict] || "—";
+  g.className = `v ${{ pass: "good", geo: "warn", fail: "bad" }[verdict] || ""}`.trim();
+  g.innerHTML = verdict ? `<span class="g-badge ${verdict}">${G_ICON}</span>${word}` : "—";
+}
+/* ---------- rendering: target card ---------- */
+function sortedEntries() {
+  return [...entries].sort((a, b) => {
+    const ra = latency[keyOf(a)];
+    const rb = latency[keyOf(b)];
+    if (ra?.ok && rb?.ok) return ra.ms - rb.ms;
+    if (ra?.ok) return -1;
+    if (rb?.ok) return 1;
+    return 0;
+  });
+}
+
+/** What the orb will connect to: the remembered server, else the fastest. */
+function targetEntry() {
+  if (!entries.length) return null;
+  if (lastChoice) {
+    const match = entries.find((e) => e.host === lastChoice.host && e.port === lastChoice.port);
+    if (match) return match;
+  }
+  return sortedEntries()[0];
+}
+
+function renderTarget() {
+  const active = Boolean(conn && conn.running);
+  const t = active ? { host: conn.host, port: conn.port, name: conn.profile } : targetEntry();
+  const eyebrow = $("sc-eyebrow");
+  const name = $("sc-name");
+  const sub = $("sc-sub");
+
+  if (!t) {
+    eyebrow.textContent = "Server";
+    name.textContent = entries.length ? "No server selected" : "No profiles yet";
+    sub.textContent = entries.length ? "Tap to choose one" : "Settings → Setup → profiles folder";
+    return;
+  }
+
+  const isLast = !active && lastChoice && t.host === lastChoice.host && t.port === lastChoice.port;
+  eyebrow.textContent = active ? "Connected to" : isLast ? "Last used server" : "Suggested server";
+  name.textContent = `${t.host}:${t.port}`;
+  const l = latency[`${t.host}:${t.port}`];
+  const bits = [t.name, l?.ok ? `${l.ms} ms` : null].filter(Boolean);
+  sub.textContent = bits.length ? bits.join(" · ") : "Tap to change";
+}
+
+/* ---------- rendering: status ---------- */
+function renderConn(c) {
+  if (c) conn = c;
+  const state = !conn ? "idle" : conn.connected ? "connected" : conn.running ? "connecting" : "idle";
+  app.dataset.state = state;
+
+  const title = $("conn-title");
+  const sub = $("conn-sub");
+  const label = $("orb-label");
+  const icon = $("orb-icon");
+  const btn = $("btn-main");
+
+  $("status-text").textContent = state === "connected" ? "Connected" : state === "connecting" ? "Connecting" : "Idle";
+
+  if (state === "connected") {
+    title.textContent = "Tunnel is up";
+    sub.innerHTML = `<b>${esc(conn.host)}:${esc(conn.port)}</b> — ${esc(conn.profile || "")}`;
+    label.textContent = "Disconnect";
+    icon.innerHTML = ICON_STOP;
+    btn.setAttribute("aria-label", "Disconnect");
+  } else if (state === "connecting") {
+    title.textContent = "Opening the tunnel…";
+    sub.innerHTML = `<b>${esc(conn.host)}:${esc(conn.port)}</b> — approve the password dialog if one appears`;
+    label.textContent = "Cancel";
+    icon.innerHTML = ICON_POWER;
+    btn.setAttribute("aria-label", "Cancel connecting");
+  } else {
+    const t = targetEntry();
+    if (t && lastChoice && t.host === lastChoice.host && t.port === lastChoice.port) {
+      title.textContent = "Ready when you are";
+      sub.innerHTML = `Reconnect to <b>${esc(t.host)}:${esc(t.port)}</b>, or choose another server.`;
+    } else if (t) {
+      title.textContent = "Ready when you are";
+      sub.innerHTML = `Fastest right now: <b>${esc(t.host)}:${esc(t.port)}</b>`;
+    } else if (entries.length) {
+      title.textContent = "Pick a server";
+      sub.textContent = "Open Servers and choose where to route through.";
+    } else {
+      title.textContent = "Let's get set up";
+      sub.textContent = "Add the folder that holds your .ovpn files in Settings → Setup.";
+    }
+    label.textContent = "Connect";
+    icon.innerHTML = ICON_POWER;
+    btn.setAttribute("aria-label", "Connect");
+  }
+
+  renderGoogleLine(conn || { connected: false });
+  renderStats(conn);
+  renderTarget();
+}
+
+function renderSecurity() {
+  $("sec-status").classList.toggle("on", hasSavedRootPw);
+  $("sec-status-text").innerHTML = hasSavedRootPw
+    ? "<b>Root password ready</b> — connecting will not ask again."
+    : "No usable root password saved — ovpnc asks when you connect.";
+}
+
+/* live uptime while connected */
+setInterval(() => {
+  if (conn?.connected && conn.startedAt) $("st-up").textContent = fmtUptime(Date.now() - conn.startedAt);
+}, 1000);
+/* ---------- servers ---------- */
+function renderServers() {
+  const badge = $("srv-badge");
+  badge.hidden = !entries.length;
+  badge.textContent = entries.length;
+
+  const rows = sortedEntries();
+  $("server-list").innerHTML = rows.length
+    ? rows.map((e) => {
+        const k = keyOf(e);
+        const l = latency[k];
+        const isLast = Boolean(lastChoice && e.host === lastChoice.host && e.port === lastChoice.port);
+        return `<button class="srv" type="button" data-host="${esc(e.host)}" data-port="${e.port}"
+          data-file="${esc(e.file)}" data-name="${esc(e.name)}" data-last="${isLast ? 1 : 0}" title="${esc(k)}">
+          <span class="s-main">
+            <span class="s-name">
+              <span class="h">${esc(e.host)}<span class="p">:${e.port}</span></span>
+              ${gBadgeHtml(k)}${isLast ? '<span class="chip-last">last</span>' : ""}
+            </span>
+            <span class="s-prof">${esc(e.name)}</span>
+          </span>
+          <span class="s-lat${l?.ok ? " ok" : ""}">${fmtLat(l)}</span>
+        </button>`;
+      }).join("")
+    : `<div class="empty">No servers found — check the profiles folder in Settings → Setup.</div>`;
+
+  for (const b of document.querySelectorAll(".srv")) {
+    b.addEventListener("click", () => {
+      closeModal("modal-servers");
+      doConnect({
+        host: b.dataset.host,
+        port: Number(b.dataset.port),
+        file: b.dataset.file,
+        name: b.dataset.name,
+      });
+    });
+  }
+  renderTarget();
+}
+
+async function rescan(clearLatency = true) {
+  const b = $("btn-rescan");
+  b.disabled = true;
+  b.textContent = "Scanning…";
+  try {
+    const d = await api("/api/profiles");
+    entries = d.entries || [];
+    if (clearLatency) latency = {};
+    $("skipped").innerHTML = (d.skipped || [])
+      .map((s) => `<div class="skip">⚠ <b>${esc(String(s.file).split("/").pop())}</b> ${esc(s.reason)}</div>`)
+      .join("");
+    renderServers();
+    if (clearLatency) toast(`Found ${entries.length} server(s)`, "ok");
+  } catch (e) {
+    $("server-list").innerHTML = `<div class="empty">${esc(e.message)}</div>`;
+    toast(e.message, "err");
+  }
+  b.disabled = false;
+  b.textContent = "Rescan";
+}
+
+$("btn-rescan").addEventListener("click", () => rescan());
+
+$("btn-ping").addEventListener("click", async () => {
+  const b = $("btn-ping");
+  b.disabled = true;
+  b.textContent = "Pinging…";
+  try {
+    const d = await api("/api/ping", { method: "POST" });
+    for (const r of d.results) latency[`${r.host}:${r.port}`] = r;
+    renderServers();
+    const best = d.results.find((r) => r.ok);
+    toast(best ? `Fastest: ${best.host} — ${best.ms} ms` : "No server answered", best ? "ok" : "err");
+  } catch (e) {
+    toast(e.message, "err");
+  }
+  b.disabled = false;
+  b.textContent = "Ping all";
+});
+
+/* ---------- google cache ---------- */
+async function loadGoogle() {
+  try {
+    const d = await api("/api/google");
+    googleChecks = d.checks || {};
+    if (d.current && d.currentKey) {
+      googleChecks[d.currentKey] = d.current;
+      lastGoogleStamp = d.current.checkedAt || 0;
+    }
+    if (entries.length) renderServers();
+  } catch {
+    /* badges are optional — everything else still works */
+  }
+}
+
+$("btn-gtest").addEventListener("click", async () => {
+  const b = $("btn-gtest");
+  b.disabled = true;
+  b.textContent = "Testing…";
+  try {
+    const d = await api("/api/google/check", { method: "POST" });
+    lastGoogleStamp = d.result.checkedAt;
+    toast(d.result.detail, d.result.verdict === "pass" ? "ok" : "err");
+  } catch (e) {
+    toast(e.message, "err");
+  }
+  loadGoogle();
+});
+
+$("btn-gforget").addEventListener("click", async () => {
+  try {
+    await api("/api/google/clear", { method: "POST" });
+    googleChecks = {};
+    lastGoogleStamp = 0;
+    if (entries.length) renderServers();
+    toast("Forgot all Google checks", "ok");
+  } catch (e) {
+    toast(e.message, "err");
+  }
+});
+/* ---------- connect + root password ---------- */
+function openUnlock({ reauth = false, message = "", forConnect = false } = {}) {
+  $("unlock-msg").textContent = message;
+  $("unlock-msg").className = message ? "msg err" : "msg";
+  $("unlock-title").textContent = reauth ? "Password changed?" : forConnect ? "Unlock the tunnel" : "Save your password";
+  $("unlock-sub").textContent = reauth
+    ? "sudo rejected the saved password. Enter your current login password to replace it."
+    : forConnect
+      ? "openvpn needs root to create the tun device. Enter your computer login password once — it stays on this machine."
+      : "Verify your login password once and connecting will never stop to ask.";
+  $("btn-unlock").textContent = forConnect ? "Unlock & connect" : "Save password";
+  $("root-password").value = "";
+  $("root-remember").checked = true;
+  openModal("modal-unlock");
+  setTimeout(() => $("root-password").focus(), 80);
+}
+
+async function doConnect(target, opts = {}) {
+  const body = {
+    host: target.host,
+    port: Number(target.port),
+    file: target.file,
+    name: target.name,
+  };
+  if (opts.useSystemDialog) body.useSystemDialog = true;
+  try {
+    const d = await api("/api/connect", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    lastChoice = { host: target.host, port: Number(target.port), file: target.file, name: target.name };
+    followLog = true;
+    if (d.mode === "pkexec") toast("Approve the system password dialog", "");
+    else if (d.mode === "password") toast("Connecting with your saved password", "ok");
+    return true;
+  } catch (e) {
+    if (e.status === 401 && e.data && e.data.needsRootPassword) {
+      pending = target;
+      openUnlock({
+        reauth: Boolean(e.data.reauth),
+        message: e.data.reauth ? e.message : "",
+        forConnect: true,
+      });
+      return false;
+    }
+    toast(e.message, "err");
+    return false;
+  }
+}
+
+$("btn-unlock").addEventListener("click", async () => {
+  const btn = $("btn-unlock");
+  const msg = $("unlock-msg");
+  const password = $("root-password").value;
+  const target = pending;
+  if (!password) {
+    msg.textContent = "Enter your password.";
+    msg.className = "msg err";
+    return;
+  }
+  btn.disabled = true;
+  btn.textContent = "Checking…";
+  try {
+    const d = await api("/api/root", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ password, remember: $("root-remember").checked }),
+    });
+    hasSavedRootPw = true;
+    renderSecurity();
+    // Close without clearing `pending` before we use it below.
+    $("modal-unlock").hidden = true;
+    $("root-password").value = "";
+    pending = null;
+    toast(d.remembered ? "Password saved — no more prompts" : "Unlocked for this session", "ok");
+    if (target) await doConnect(target);
+  } catch (e) {
+    msg.textContent = e.message;
+    msg.className = "msg err";
+  }
+  btn.disabled = false;
+  btn.textContent = target ? "Unlock & connect" : "Save password";
+});
+
+$("root-password").addEventListener("keydown", (e) => {
+  if (e.key === "Enter") $("btn-unlock").click();
+});
+
+$("btn-unlock-pkexec").addEventListener("click", async () => {
+  const target = pending;
+  $("modal-unlock").hidden = true;
+  pending = null;
+  if (target) await doConnect(target, { useSystemDialog: true });
+});
+
+$("btn-root-save").addEventListener("click", () => openUnlock({ forConnect: false }));
+
+$("btn-root-forget").addEventListener("click", async () => {
+  const msg = $("sec-msg");
+  try {
+    await api("/api/root/forget", { method: "POST" });
+    hasSavedRootPw = false;
+    renderSecurity();
+    msg.textContent = "✔ Forgotten";
+    msg.className = "msg ok";
+    setTimeout(() => (msg.textContent = ""), 2000);
+  } catch (e) {
+    msg.textContent = `✖ ${e.message}`;
+    msg.className = "msg err";
+  }
+});
+
+/* ---------- orb / navigation ---------- */
+function openServers() {
+  openModal("modal-servers");
+  if (!entries.length) rescan();
+}
+
+$("btn-main").addEventListener("click", async () => {
+  if (conn && conn.running) {
+    try {
+      await api("/api/disconnect", { method: "POST" });
+      followLog = true;
+    } catch (e) {
+      toast(e.message, "err");
+    }
+    return;
+  }
+  if (!entries.length) {
+    openModal("modal-settings");
+    activateTab("setup");
+    return;
+  }
+  const t = targetEntry();
+  if (!t) {
+    openServers();
+    return;
+  }
+  await doConnect(t);
+});
+
+$("servercard").addEventListener("click", openServers);
+$("btn-servers").addEventListener("click", openServers);
+$("btn-settings").addEventListener("click", () => {
+  openModal("modal-settings");
+  renderSecurity();
+});
+/* ---------- setup ---------- */
+async function loadState() {
+  try {
+    const s = await api("/api/state");
+    if (s.config) {
+      $("profiles-dir").value = s.config.profilesDir || "";
+      $("username").value = s.config.username || "";
+    }
+    lastChoice = s.lastChoice || null;
+    hasSavedRootPw = Boolean(s.auth && s.auth.hasSavedRootPassword);
+    renderSecurity();
+    renderConn(s.conn);
+    if (s.configured && !entries.length) rescan();
+  } catch (e) {
+    toast(e.message, "err");
+  }
+}
+
+$("btn-save").addEventListener("click", async () => {
+  const msg = $("setup-msg");
+  msg.textContent = "";
+  msg.className = "msg";
+  try {
+    await api("/api/config", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        profilesDir: $("profiles-dir").value.trim(),
+        username: $("username").value.trim(),
+        password: $("password").value,
+      }),
+    });
+    msg.textContent = "✔ Saved";
+    msg.className = "msg ok";
+    $("password").value = "";
+    toast("Settings saved", "ok");
+    rescan();
+  } catch (e) {
+    msg.textContent = `✖ ${e.message}`;
+    msg.className = "msg err";
+  }
+});
+
+/* ---------- traffic filter ---------- */
 let filterState = { mode: "off", rules: [] };
 
 function renderFilter() {
@@ -445,10 +1211,12 @@ function renderFilter() {
     b.classList.toggle("active", b.dataset.mode === filterState.mode);
   }
   $("filter-rules").innerHTML = filterState.rules
-    .map((r) => `<span class="chip">${r}<button data-rule="${r}" title="remove">✕</button></span>`)
+    .map((r) => `<span class="chip">${esc(r)}<button data-rule="${esc(r)}" title="Remove" type="button">✕</button></span>`)
     .join("");
   for (const b of document.querySelectorAll("#filter-rules button")) {
-    b.onclick = () => saveFilter({ ...filterState, rules: filterState.rules.filter((r) => r !== b.dataset.rule) });
+    b.addEventListener("click", () =>
+      saveFilter({ ...filterState, rules: filterState.rules.filter((r) => r !== b.dataset.rule) })
+    );
   }
 }
 
@@ -456,7 +1224,9 @@ async function loadFilter() {
   try {
     filterState = await api("/api/filter");
     renderFilter();
-  } catch { /* keep last state */ }
+  } catch {
+    /* keep the last known state */
+  }
 }
 
 async function saveFilter(next) {
@@ -469,252 +1239,41 @@ async function saveFilter(next) {
     });
     filterState = d.filter;
     renderFilter();
-    msg.textContent = "✔ Saved"; msg.className = "msg ok";
+    msg.textContent = "✔ Saved";
+    msg.className = "msg ok";
     setTimeout(() => (msg.textContent = ""), 2000);
   } catch (e) {
-    msg.textContent = `✖ ${e.message}`; msg.className = "msg err";
+    msg.textContent = `✖ ${e.message}`;
+    msg.className = "msg err";
     loadFilter();
   }
 }
 
 for (const b of document.querySelectorAll("#filter-modes .seg-btn")) {
-  b.onclick = () => saveFilter({ ...filterState, mode: b.dataset.mode });
+  b.addEventListener("click", () => saveFilter({ ...filterState, mode: b.dataset.mode }));
 }
-$("btn-filter-add").onclick = () => {
-  const v = $("filter-input").value.trim();
-  if (!v) return;
-  $("filter-input").value = "";
-  const next = { ...filterState, rules: [...filterState.rules, v] };
+
+$("btn-filter-add").addEventListener("click", () => {
+  const input = $("filter-input");
+  const value = input.value.trim();
+  if (!value) return;
+  input.value = "";
+  const next = { ...filterState, rules: [...filterState.rules, value] };
   if (filterState.mode === "off") next.mode = "blacklist"; // adding a rule implies filtering
   saveFilter(next);
-};
-$("filter-input").addEventListener("keydown", (e) => { if (e.key === "Enter") $("btn-filter-add").click(); });
-
-/* ---------- status ---------- */
-function renderGoogleLine(conn) {
-  const line = $("conn-google");
-  const note = $("conn-g-note");
-  if (!conn.connected) {
-    line.hidden = true;
-    note.hidden = true;
-    return;
-  }
-  line.hidden = false;
-  const g = conn.google;
-  // The account-country caveat only matters while the IP itself is not blocked.
-  note.hidden = !g?.verdict || g.verdict === "fail";
-  const stale = Boolean(g) && Date.now() - (g.checkedAt || 0) > GOOGLE_TTL_MS;
-  const badge = $("conn-g");
-  badge.innerHTML = G_ICON;
-  badge.className = `g-badge ${g?.verdict || ""}${stale ? " stale" : ""}${conn.googleChecking ? " busy" : ""}`;
-  const btn = $("btn-gtest");
-  btn.disabled = Boolean(conn.googleChecking);
-  btn.textContent = conn.googleChecking ? "Testing…" : "Re-test";
-  $("conn-g-text").innerHTML = g
-    ? `${g.detail || ""} <span style="color:var(--zinc-600)">· ${ago(g.checkedAt)}${stale ? " (stale)" : ""}</span>`
-    : conn.googleChecking
-      ? "Testing Google…"
-      : "Google: not tested yet";
-}
-
-function renderConn(conn) {
-  renderGoogleLine(conn);
-  const dot = $("dot"), text = $("status-text"), btn = $("btn-main");
-  const title = $("conn-title"), sub = $("conn-sub");
-  if (conn.connected) {
-    dot.className = "dot on";
-    text.textContent = `Connected`;
-    title.textContent = `Connected`;
-    sub.innerHTML = `<b>${conn.host}:${conn.port}</b> — ${conn.profile}`;
-    btn.textContent = "Disconnect";
-    btn.classList.add("stop");
-  } else if (conn.running) {
-    dot.className = "dot mid";
-    text.textContent = "Connecting…";
-    title.textContent = "Connecting…";
-    sub.innerHTML = `<b>${conn.host}:${conn.port}</b> — approve the password dialog if it appears`;
-    btn.textContent = "Cancel";
-    btn.classList.add("stop");
-  } else {
-    dot.className = "dot";
-    text.textContent = "Idle";
-    title.textContent = "Not connected";
-    sub.textContent = "Tap Connect for the fastest server, or pick one from Servers.";
-    btn.textContent = "Connect";
-    btn.classList.remove("stop");
-  }
-}
-
-/* ---------- setup ---------- */
-async function loadState() {
-  const s = await api("/api/state");
-  if (s.config) {
-    $("profiles-dir").value = s.config.profilesDir;
-    $("username").value = s.config.username;
-  }
-  renderConn(s.conn);
-  if (s.configured && !entries.length) rescan();
-}
-
-$("btn-save").onclick = async () => {
-  const msg = $("setup-msg");
-  msg.textContent = ""; msg.className = "msg";
-  try {
-    await api("/api/config", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        profilesDir: $("profiles-dir").value.trim(),
-        username: $("username").value.trim(),
-        password: $("password").value,
-      }),
-    });
-    msg.textContent = "✔ Saved"; msg.className = "msg ok";
-    $("password").value = "";
-    toast("Settings saved", true);
-    rescan();
-  } catch (e) { msg.textContent = `✖ ${e.message}`; msg.className = "msg err"; }
-};
-
-/* ---------- servers ---------- */
-function fmtLat(l) { return l ? (l.ok ? `${l.ms} ms` : `timeout`) : "—"; }
-
-function sortedEntries() {
-  return [...entries].sort((a, b) => {
-    const ra = latency[`${a.host}:${a.port}`], rb = latency[`${b.host}:${b.port}`];
-    if (ra?.ok && rb?.ok) return ra.ms - rb.ms;
-    if (ra?.ok) return -1;
-    if (rb?.ok) return 1;
-    return 0;
-  });
-}
-
-function renderServers() {
-  $("srv-badge").hidden = !entries.length;
-  $("srv-badge").textContent = entries.length;
-  const rows = sortedEntries();
-  $("server-list").innerHTML = rows.length
-    ? rows.map((e) => {
-        const l = latency[`${e.host}:${e.port}`];
-        return `<button class="srv" data-host="${e.host}" data-port="${e.port}" data-file="${e.file}">
-          <div>
-            <div class="name">${e.host}<span style="color:var(--zinc-400)">:${e.port}</span>${gBadgeHtml(`${e.host}:${e.port}`)}</div>
-            <div class="prof">${e.name}</div>
-          </div>
-          <span class="lat ${l?.ok ? "ok" : ""}">${fmtLat(l)}</span>
-          <span class="chev">›</span>
-        </button>`;
-      }).join("")
-    : `<div class="empty">No servers — try Rescan.</div>`;
-  for (const b of document.querySelectorAll(".srv")) b.onclick = () => { closeModal("modal-servers"); connect(b.dataset); };
-}
-
-async function rescan(clearLatency = true) {
-  const b = $("btn-rescan");
-  b.disabled = true; b.textContent = "Scanning…";
-  try {
-    const d = await api("/api/profiles");
-    entries = d.entries;
-    if (clearLatency) latency = {};
-    $("skipped").innerHTML = (d.skipped || [])
-      .map((s) => `<div class="skip">⚠ Skipping ${s.file.split("/").pop()}: ${s.reason}</div>`)
-      .join("");
-    renderServers();
-    if (clearLatency) toast(`Found ${entries.length} server(s)`, true);
-  } catch (e) {
-    $("server-list").innerHTML = `<div class="empty">${e.message}</div>`;
-    toast(e.message);
-  }
-  b.disabled = false; b.textContent = "Rescan";
-}
-
-$("btn-rescan").onclick = () => rescan();
-
-$("btn-ping").onclick = async () => {
-  const b = $("btn-ping");
-  b.disabled = true; b.textContent = "Pinging…";
-  try {
-    const d = await api("/api/ping", { method: "POST" });
-    for (const r of d.results) latency[`${r.host}:${r.port}`] = r;
-    renderServers();
-    const best = d.results.find((r) => r.ok);
-    toast(best ? `Fastest: ${best.host} (${best.ms} ms)` : "No server reachable", true);
-  } catch (e) { toast(e.message); }
-  b.disabled = false; b.textContent = "Ping all";
-};
-
-/* ---------- google checks ---------- */
-async function loadGoogle() {
-  try {
-    const d = await api("/api/google");
-    googleChecks = d.checks || {};
-    if (d.current && d.currentKey) {
-      googleChecks[d.currentKey] = d.current;
-      lastGoogleStamp = d.current.checkedAt || 0;
-    }
-    if (entries.length) renderServers();
-  } catch {
-    /* badges are optional — the rest of the UI works without them */
-  }
-}
-
-$("btn-gtest").onclick = async () => {
-  const btn = $("btn-gtest");
-  btn.disabled = true;
-  btn.textContent = "Testing…";
-  try {
-    const d = await api("/api/google/check", { method: "POST" });
-    const c = d.result;
-    lastGoogleStamp = c.checkedAt;
-    toast(c.detail, c.verdict === "pass");
-  } catch (e) {
-    toast(e.message);
-  }
-  loadGoogle();
-};
-
-$("btn-gforget").onclick = async () => {
-  try {
-    await api("/api/google/clear", { method: "POST" });
-    googleChecks = {};
-    lastGoogleStamp = 0;
-    if (entries.length) renderServers();
-    toast("Forgot all Google checks", true);
-  } catch (e) {
-    toast(e.message);
-  }
-};
-
-/* ---------- connect / disconnect ---------- */
-async function connect({ host, port, file }) {
-  try {
-    await api("/api/connect", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ host, port: Number(port), file }),
-    });
-    followLog = true;
-  } catch (e) { toast(e.message); }
-}
-
-$("btn-main").onclick = async () => {
-  const s = await api("/api/state").catch(() => null);
-  if (s?.conn?.running) {
-    try { await api("/api/disconnect", { method: "POST" }); } catch (e) { toast(e.message); }
-    return;
-  }
-  const rows = sortedEntries();
-  if (!rows.length) { openModal("modal-servers"); rescan(); return; }
-  connect(rows[0]); // fastest pinged, or first entry
-};
-
-/* ---------- logs ---------- */
+});
+$("filter-input").addEventListener("keydown", (e) => {
+  if (e.key === "Enter") $("btn-filter-add").click();
+});
+/* ---------- logs + boot ---------- */
 async function pollLogs() {
   try {
     const d = await api(`/api/logs?since=${logNext}`);
+    // A GUI restart resets the ring buffer — resync the view instead of going blank.
+    if (d.next < logNext) $("log").textContent = "";
     logNext = d.next;
     renderConn(d.conn);
-    // Google state arrives through the connection summary (auto check after connect).
+
     const stamp = d.conn?.google?.checkedAt || 0;
     const busyKey = d.conn?.googleChecking && d.conn.host ? `${d.conn.host}:${d.conn.port}` : null;
     if (stamp !== lastGoogleStamp || busyKey !== googleBusyKey) {
@@ -723,27 +1282,33 @@ async function pollLogs() {
       if (stamp && d.conn.host) googleChecks[`${d.conn.host}:${d.conn.port}`] = d.conn.google;
       if (entries.length) renderServers();
     }
+
     if (d.logs.length) {
       const el = $("log");
       el.textContent += d.logs.map((l) => l.text).join("\n") + "\n";
       if (logsVisible && followLog) el.scrollTop = el.scrollHeight;
     }
-  } catch { logNext = 0; }
+  } catch {
+    logNext = 0;
+  }
 }
 
-$("log").onscroll = () => {
+$("log").addEventListener("scroll", () => {
   const el = $("log");
   followLog = el.scrollTop + el.clientHeight >= el.scrollHeight - 24;
-};
-$("btn-clearlog").onclick = async () => {
-  await api("/api/logs/clear", { method: "POST" }).catch(() => {});
-  $("log").textContent = ""; logNext = 0;
-};
+});
 
-/* ---------- boot ---------- */
+$("btn-clearlog").addEventListener("click", async () => {
+  await api("/api/logs/clear", { method: "POST" }).catch(() => {});
+  $("log").textContent = "";
+  logNext = 0;
+});
+
 for (const id of ["lg-pass", "lg-geo", "lg-fail", "lg-none"]) {
   if ($(id)) $(id).innerHTML = G_ICON;
 }
+$("conn-g").innerHTML = G_ICON;
+
 loadState();
 loadFilter();
 loadGoogle();
@@ -753,10 +1318,22 @@ setInterval(pollLogs, 1200);
 if ("serviceWorker" in navigator) {
   window.addEventListener("load", () => {
     navigator.serviceWorker.register("/sw.js").catch(() => {
-      /* registration is best-effort; the GUI works without it */
+      /* registration is best effort — the GUI works without it */
     });
   });
 }
+
+
+
+
+
+
+
 </script>
 </body>
 </html>
+
+
+
+
+
