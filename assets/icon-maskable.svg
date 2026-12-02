@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+  <!-- Maskable app icon: full-bleed tile, mark kept inside the 80% safe zone. -->
+  <rect width="512" height="512" fill="#0b1020"/>
+  <g transform="translate(256 256) scale(4.9) translate(-24 -24)"
+     fill="none" stroke="#f4f6ff" stroke-width="4.4" stroke-linecap="round">
+    <path d="M24 6.8v14"/>
+    <path d="M18.42 14.54a13.2 13.2 0 1 0 11.16 0"/>
+  </g>
+</svg>
