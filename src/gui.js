@@ -195,11 +195,14 @@ const state = {
   google: null, // verdict for the current connection (see checkGoogle)
   googleTimer: null,
   googleChecking: false,
+  // Why the last attempt ended without a tunnel (shown in the UI), null when clean.
+  lastError: null,
+  cancelling: false,
   logs: [],
 };
 
-function log(text) {
-  state.logs.push({ t: Date.now(), text });
+function log(text, src = "app") {
+  state.logs.push({ t: Date.now(), text, src });
   if (state.logs.length > LOG_LIMIT) {
     state.logs.splice(0, state.logs.length - LOG_LIMIT);
   }
@@ -217,7 +220,16 @@ function connectionSummary() {
     exitCode: state.exitCode,
     google: state.google,
     googleChecking: state.googleChecking,
+    lastError: state.lastError,
   };
+}
+
+/** Human explanation for an openvpn/sudo exit we did not expect. */
+function describeExit(code, signal) {
+  if (signal) return `openvpn was stopped by a signal (${signal})`;
+  if (code === 126) return "Permission denied — the password dialog was dismissed or authorisation failed";
+  if (code === 127) return "Command not found — is openvpn installed?";
+  return `openvpn exited with code ${code}`;
 }
 
 function cleanup() {
@@ -302,6 +314,8 @@ function startOpenvpn(cfg, entry, auth = { mode: "pkexec" }) {
   state.profile = entry.name;
   state.startedAt = Date.now();
   state.google = null;
+  state.lastError = null;
+  state.cancelling = false;
 
   const args = [openvpnPath, "--config", configPath, "--auth-user-pass", authPath];
 
@@ -334,7 +348,7 @@ function startOpenvpn(cfg, entry, auth = { mode: "pkexec" }) {
     for (const stream of [helperChild.stdout, helperChild.stderr]) {
       if (!stream) continue;
       const rl = readline.createInterface({ input: stream });
-      rl.on("line", (line) => log(line));
+      rl.on("line", (line) => log(line, "child"));
     }
     helperChild.on("error", (err) => log(`✖ route helper failed: ${err.message} (connection continues without filtering)`));
   }
@@ -343,7 +357,7 @@ function startOpenvpn(cfg, entry, auth = { mode: "pkexec" }) {
     if (!stream) return;
     const rl = readline.createInterface({ input: stream });
     rl.on("line", (line) => {
-      log(line);
+      log(line, "child");
       if (line.includes(CONNECTED_MARKER) && !state.connected) {
         state.connected = true;
         scheduleGoogleCheck(state.host, state.port);
@@ -354,13 +368,32 @@ function startOpenvpn(cfg, entry, auth = { mode: "pkexec" }) {
   pipe(child.stderr);
 
   child.on("error", (err) => {
-    log(`✖ Failed to launch openvpn: ${err.message}`);
+    state.lastError = `Could not start openvpn: ${err.message}`;
+    log(`✖ ${state.lastError}`);
     cleanup();
   });
 
   child.on("exit", (code, signal) => {
     state.exitCode = code ?? null;
+    const failed = !state.connected && !state.cancelling && (code !== 0 || Boolean(signal));
+    // Quote only this attempt's openvpn/sudo output: it usually carries the reason.
+    const tail = failed
+      ? [
+          ...new Set(
+            state.logs
+              .filter((l) => l.src === "child" && l.t >= (state.startedAt || 0))
+              .map((l) => l.text)
+              .filter(Boolean)
+          ),
+        ]
+          .slice(-3)
+          .join(" · ")
+      : "";
     log(`--- openvpn exited (code=${code ?? "?"}, signal=${signal ?? "-"}) ---`);
+    if (failed) {
+      state.lastError = `${describeExit(code, signal)}${tail ? ` — ${tail}` : ""}`;
+      log(`✖ ${state.lastError}`);
+    }
     cleanup();
   });
 
@@ -375,6 +408,7 @@ function disconnect() {
 
   const password = cachedRootPassword();
   const mode = password ? "password" : "pkexec";
+  state.cancelling = true; // a user-initiated stop must not look like a failure
   const argv =
     mode === "pkexec" && process.env.OVPNC_USE_SUDO !== "1"
       ? ["--disable-internal-agent", "/bin/sh", "-c", shellCmd]

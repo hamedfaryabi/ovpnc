@@ -319,6 +319,17 @@ main::-webkit-scrollbar{width:0;height:0}
   text-underline-offset:3px}
 .linkish:hover{color:var(--ink)}
 
+/* ---------- error banner ---------- */
+.err-banner{display:flex;align-items:flex-start;gap:10px;padding:11px 12px;border-radius:14px;
+  background:linear-gradient(180deg,rgba(255,95,126,.16),rgba(255,95,126,.06));
+  border:1px solid rgba(255,95,126,.42);font-size:12px;line-height:1.45;color:#ffd0d8;
+  animation:fade .2s ease}
+.err-banner .ei{flex:none;width:18px;height:18px;border-radius:50%;display:grid;place-items:center;
+  margin-top:1px;background:rgba(255,95,126,.9);color:#20060c;font-weight:800;font-size:11px}
+.err-banner .et{flex:1;min-width:0;word-break:break-word}
+.err-banner .x{flex:none;width:22px;height:22px;font-size:9px;background:transparent;border:none}
+.err-banner .x:hover{background:rgba(255,255,255,.12)}
+
 /* ---------- footer ---------- */
 .appfoot{margin-top:auto;padding-top:12px;display:flex;align-items:center;justify-content:center;gap:8px;
   font-size:9.5px;letter-spacing:1.7px;text-transform:uppercase;color:var(--dim);opacity:.8}
@@ -376,6 +387,12 @@ main::-webkit-scrollbar{width:0;height:0}
         <p id="conn-sub">Profiles are read locally. Nothing leaves this machine until you connect.</p>
       </div>
     </section>
+
+    <div class="err-banner" id="err-banner" hidden role="alert">
+      <span class="ei" aria-hidden="true">!</span>
+      <span class="et" id="err-text"></span>
+      <button class="x" id="err-dismiss" type="button" aria-label="Dismiss">✕</button>
+    </div>
 
     <button id="servercard" class="card target" type="button">
       <span class="ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
@@ -621,6 +638,9 @@ let logNext = 0;
 let logsVisible = false;
 let followLog = true;
 let toastTimer = null;
+let dismissedError = null;   // error text the user closed, so it stays closed
+let lastShownError = null;   // last error we toasted, to avoid repeats
+let serverOutdated = false;  // page is newer than the running GUI server
 
 /* ---------- google badges ---------- */
 const GOOGLE_TTL_MS = 7 * 24 * 60 * 60 * 1000; // mirrors GOOGLE_CACHE_TTL_MS in lib.js
@@ -879,6 +899,25 @@ function renderConn(c) {
   renderGoogleLine(conn || { connected: false });
   renderStats(conn);
   renderTarget();
+
+  // A connection that died carries the reason in `lastError` — show it until
+  // the user dismisses it or starts a new attempt.
+  const err = serverOutdated
+    ? "This page is newer than the running ovpnc server. Restart it (stop the GUI, run `bun src/gui.js` again) so it can ask for the root password once."
+    : conn && !conn.running
+      ? conn.lastError
+      : null;
+  const banner = $("err-banner");
+  if (err && err !== dismissedError) {
+    banner.hidden = false;
+    $("err-text").textContent = err;
+    if (err !== lastShownError) {
+      lastShownError = err;
+      toast(err, "err");
+    }
+  } else {
+    banner.hidden = true;
+  }
 }
 
 function renderSecurity() {
@@ -1030,6 +1069,8 @@ function openUnlock({ reauth = false, message = "", forConnect = false } = {}) {
 }
 
 async function doConnect(target, opts = {}) {
+  dismissedError = null;
+  lastShownError = null;
   const body = {
     host: target.host,
     port: Number(target.port),
@@ -1160,6 +1201,10 @@ $("btn-settings").addEventListener("click", () => {
   openModal("modal-settings");
   renderSecurity();
 });
+$("err-dismiss").addEventListener("click", () => {
+  dismissedError = (conn && conn.lastError) || null;
+  $("err-banner").hidden = true;
+});
 /* ---------- setup ---------- */
 async function loadState() {
   try {
@@ -1170,6 +1215,9 @@ async function loadState() {
     }
     lastChoice = s.lastChoice || null;
     hasSavedRootPw = Boolean(s.auth && s.auth.hasSavedRootPassword);
+    // An older GUI build has no `auth` block — say so instead of silently
+    // falling back to the polkit dialog the user did not ask for.
+    serverOutdated = !s.auth;
     renderSecurity();
     renderConn(s.conn);
     if (s.configured && !entries.length) rescan();
