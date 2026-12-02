@@ -3,8 +3,14 @@ import path from "node:path";
 import os from "node:os";
 import net from "node:net";
 import https from "node:https";
+import crypto from "node:crypto";
+import { spawn } from "node:child_process";
 
-export const CONFIG_DIR = path.join(os.homedir(), ".config", "ovpnc");
+/**
+ * Config lives in ~/.config/ovpnc. OVPNC_CONFIG_DIR overrides it (tests,
+ * portable installs) — the CLI and GUI both honour it through this constant.
+ */
+export const CONFIG_DIR = process.env.OVPNC_CONFIG_DIR || path.join(os.homedir(), ".config", "ovpnc");
 export const APP_CONFIG_FILE = path.join(CONFIG_DIR, "config.json");
 export const GOOGLE_CACHE_FILE = path.join(CONFIG_DIR, "google-checks.json");
 
@@ -528,4 +534,262 @@ export function isGoogleCheckStale(entry, ttlMs = GOOGLE_CACHE_TTL_MS) {
   return !entry || typeof entry.checkedAt !== "number" || Date.now() - entry.checkedAt > ttlMs;
 }
 
+
+
+/* ------------------------------------------------------------------ *
+ * Remembered last choice
+ *
+ * The server you connected to last is stored in the app config so both
+ * frontends can offer it first after a restart instead of making you
+ * pick again. Stored as `lastChoice` next to profilesDir/username.
+ * ------------------------------------------------------------------ */
+
+/** Remember (or, with a falsy argument, forget) the last server used. */
+export function saveLastChoice(choice) {
+  const cfg = loadAppConfig() || {};
+  if (!choice || !choice.host || !Number.isFinite(Number(choice.port))) {
+    delete cfg.lastChoice;
+  } else {
+    cfg.lastChoice = {
+      host: String(choice.host),
+      port: Number(choice.port),
+      file: choice.file ? String(choice.file) : null,
+      name: choice.name ? String(choice.name) : null,
+      at: Date.now(),
+    };
+  }
+  try {
+    saveAppConfig(cfg);
+  } catch {
+    /* a read-only config dir must not break connecting */
+  }
+  return cfg.lastChoice || null;
+}
+
+/** Read the remembered last choice, normalized, or null when there is none. */
+export function getLastChoice(cfg = loadAppConfig()) {
+  const c = cfg && cfg.lastChoice;
+  if (!c || typeof c.host !== "string" || !c.host) return null;
+  const port = Number(c.port);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) return null;
+  return {
+    host: c.host,
+    port,
+    file: typeof c.file === "string" && c.file ? c.file : null,
+    name: typeof c.name === "string" && c.name ? c.name : null,
+    at: Number(c.at) || null,
+  };
+}
+
+/** True when `entry` is the remembered last choice. */
+export function isLastChoice(entry, last = null) {
+  const l = last === null ? getLastChoice() : last;
+  return Boolean(l && entry && entry.host === l.host && Number(entry.port) === l.port);
+}
+
+/* ------------------------------------------------------------------ *
+ * Root password vault
+ *
+ * openvpn needs root to create the tun device. Instead of a polkit dialog
+ * on every connect/disconnect, the user may enter their login password
+ * once; it is cached for the session and (opt-in) across restarts.
+ *
+ * At rest it is AES-256-GCM encrypted with a key derived (scrypt) from a
+ * machine-bound secret — this keeps the password out of plain sight in
+ * backups/dotfile syncs. It is NOT protection against someone who can
+ * already run code as this user: they can read the same machine-id and
+ * this source file. The UI says so in plain words; do not oversell it.
+ * ------------------------------------------------------------------ */
+
+export const ROOT_VAULT_FILE = path.join(CONFIG_DIR, "root.json");
+const VAULT_FORMAT = "ovpnc-root-v1";
+const VAULT_ALGORITHM = "aes-256-gcm+scrypt";
+
+/** Machine-bound secret: machine-id + username. Falls back to the hostname. */
+function machineSecret() {
+  let machineId = "";
+  for (const file of ["/etc/machine-id", "/var/lib/dbus/machine-id"]) {
+    try {
+      machineId = fs.readFileSync(file, "utf8").trim();
+      if (machineId) break;
+    } catch {
+      /* not available on this system — try the next one */
+    }
+  }
+  let user = "unknown";
+  try {
+    user = os.userInfo().username;
+  } catch {
+    /* keep the fallback */
+  }
+  return `${VAULT_FORMAT}:${user}:${machineId || os.hostname()}`;
+}
+
+/** Derive the 32-byte AES key for a stored salt. */
+function vaultKey(salt) {
+  return crypto.scryptSync(machineSecret(), salt, 32, { N: 16384, r: 8, p: 1, maxmem: 64 * 1024 * 1024 });
+}
+
+/** Encrypt and store the root password (file mode 0600). */
+export function saveRootPassword(password) {
+  if (typeof password !== "string" || password.length === 0) {
+    throw new Error("Refusing to store an empty root password.");
+  }
+  const salt = crypto.randomBytes(16);
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv("aes-256-gcm", vaultKey(salt), iv);
+  const data = Buffer.concat([cipher.update(password, "utf8"), cipher.final()]);
+  const payload = {
+    v: 1,
+    algorithm: VAULT_ALGORITHM,
+    salt: salt.toString("base64"),
+    iv: iv.toString("base64"),
+    tag: cipher.getAuthTag().toString("base64"),
+    data: data.toString("base64"),
+    savedAt: Date.now(),
+  };
+  fs.mkdirSync(CONFIG_DIR, { recursive: true, mode: 0o700 });
+  fs.writeFileSync(ROOT_VAULT_FILE, JSON.stringify(payload, null, 2), { mode: 0o600 });
+  try {
+    fs.chmodSync(ROOT_VAULT_FILE, 0o600);
+  } catch {
+    /* best effort on odd filesystems */
+  }
+  return true;
+}
+
+/** Decrypt the stored root password, or null if absent/unreadable/foreign. */
+export function loadRootPassword() {
+  let payload;
+  try {
+    payload = JSON.parse(fs.readFileSync(ROOT_VAULT_FILE, "utf8"));
+  } catch {
+    return null;
+  }
+  try {
+    if (!payload || payload.algorithm !== VAULT_ALGORITHM) return null;
+    const decipher = crypto.createDecipheriv(
+      "aes-256-gcm",
+      vaultKey(Buffer.from(payload.salt, "base64")),
+      Buffer.from(payload.iv, "base64")
+    );
+    decipher.setAuthTag(Buffer.from(payload.tag, "base64"));
+    const out = Buffer.concat([
+      decipher.update(Buffer.from(payload.data, "base64")),
+      decipher.final(),
+    ]).toString("utf8");
+    return out || null;
+  } catch {
+    return null; // wrong machine, tampered file, or hand-edited JSON
+  }
+}
+
+/** True when a decryptable root password is stored. */
+export function hasRootPassword() {
+  return loadRootPassword() !== null;
+}
+
+/** Delete the stored root password. Returns true when the file is gone. */
+export function forgetRootPassword() {
+  try {
+    fs.rmSync(ROOT_VAULT_FILE, { force: true });
+    return true;
+  } catch {
+    return false;
+  }
+}
+/* ------------------------------------------------------------------ *
+ * sudo probes / elevation helpers
+ * ------------------------------------------------------------------ */
+
+/**
+ * Check whether `sudo` accepts us without asking (`sudo -n -v`): either the
+ * sudoers has NOPASSWD for us or a timestamp is still valid. Resolves to
+ * `true` when a password would be needed (including "sudo not installed").
+ */
+export function sudoRequiresPassword(timeoutMs = 5000) {
+  return new Promise((resolve) => {
+    let settled = false;
+    const done = (needs) => {
+      if (settled) return;
+      settled = true;
+      resolve(needs);
+    };
+    let child;
+    try {
+      child = spawn("sudo", ["-n", "-v"], { stdio: "ignore" });
+    } catch {
+      return done(true);
+    }
+    const timer = setTimeout(() => {
+      try {
+        child.kill("SIGKILL");
+      } catch {
+        /* already gone */
+      }
+      done(true);
+    }, timeoutMs);
+    child.on("error", () => {
+      clearTimeout(timer);
+      done(true); // no sudo binary — treat as "cannot elevate silently"
+    });
+    child.on("close", (code) => {
+      clearTimeout(timer);
+      done(code !== 0);
+    });
+  });
+}
+
+/**
+ * Validate a login password against sudo. `-k` drops any cached timestamp
+ * first, so a stale/wrong password stored on disk is always caught.
+ * Resolves `{ ok, error }` and never rejects.
+ */
+export function verifyRootPassword(password, timeoutMs = 20000) {
+  return new Promise((resolve) => {
+    if (typeof password !== "string" || password.length === 0) {
+      return resolve({ ok: false, error: "Enter your computer login password." });
+    }
+    let settled = false;
+    const done = (result) => {
+      if (settled) return;
+      settled = true;
+      resolve(result);
+    };
+    let child;
+    try {
+      child = spawn("sudo", ["-S", "-k", "-p", "", "-v"], { stdio: ["pipe", "ignore", "pipe"] });
+    } catch (err) {
+      return done({ ok: false, error: err.message });
+    }
+    let stderr = "";
+    child.stderr.on("data", (chunk) => {
+      if (stderr.length < 4000) stderr += chunk.toString();
+    });
+    child.stdin.on("error", () => {
+      /* sudo can exit before reading stdin; its stderr explains why */
+    });
+    child.stdin.end(`${password}\n`);
+
+    const timer = setTimeout(() => {
+      try {
+        child.kill("SIGKILL");
+      } catch {
+        /* already gone */
+      }
+      done({ ok: false, error: "sudo did not answer in time." });
+    }, timeoutMs);
+
+    child.on("error", (err) => {
+      clearTimeout(timer);
+      done({ ok: false, error: err.message });
+    });
+    child.on("close", (code) => {
+      clearTimeout(timer);
+      if (code === 0) return done({ ok: true });
+      const line = stderr.trim().split("\n").filter(Boolean).pop();
+      done({ ok: false, error: line || `sudo exited with code ${code}.` });
+    });
+  });
+}
 
