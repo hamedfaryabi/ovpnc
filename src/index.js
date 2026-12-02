@@ -145,6 +145,43 @@ async function cmdPing() {
   });
 }
 
+/**
+ * Normalized traffic-filter state for a connect: `{ mode, rules, active }`.
+ * `active` is only true when a mode is set AND there is at least one rule,
+ * mirroring the GUI so both frontends behave identically.
+ */
+function filterForConnect(cfg) {
+  const filter = getFilterSettings(cfg);
+  return { ...filter, active: filter.mode !== "off" && filter.rules.length > 0 };
+}
+
+/**
+ * Start the root route helper (split tunneling) next to openvpn. It is a
+ * second privileged process, so it gets the same password/prompt treatment:
+ * the saved root password is piped to `sudo -S`, otherwise sudo asks.
+ */
+function startRouteHelper(filter, tmpDir) {
+  const rulesPath = path.join(tmpDir, "rules.json");
+  fs.writeFileSync(rulesPath, JSON.stringify({ mode: filter.mode, rules: filter.rules }), { mode: 0o600 });
+
+  const helperArgs = [process.execPath, HELPER_PATH, "run", "--mode", filter.mode, "--rules", rulesPath];
+  const rootPassword = loadRootPassword();
+  const child = rootPassword
+    ? spawn("sudo", ["-S", "-p", "", ...helperArgs], { stdio: ["pipe", "inherit", "inherit"] })
+    : spawn("sudo", helperArgs, { stdio: "inherit" });
+
+  if (rootPassword && child.stdin) {
+    child.stdin.on("error", () => {
+      /* sudo exited before reading — its output says why */
+    });
+    child.stdin.end(`${rootPassword}\n`);
+  }
+  child.on("error", (err) => {
+    console.error(`\x1b[33m⚠ route helper failed: ${err.message} (connection continues without filtering)\x1b[0m`);
+  });
+  return child;
+}
+
 async function cmdConnect(args) {
   const cfg = await requireAppConfig();
   const noPing = args.includes("--no-ping");
