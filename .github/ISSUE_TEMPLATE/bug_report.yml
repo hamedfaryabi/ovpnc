@@ -1,0 +1,53 @@
+name: Bug report
+description: Something broke — tell us what happened
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the report! Please **never paste passwords, `.ovpn` files or
+        anything from `~/.config/ovpnc/`** into an issue.
+
+  - type: dropdown
+    id: frontend
+    attributes:
+      label: Where does it happen?
+      options:
+        - CLI (`ovpnc ...`)
+        - GUI (`bun src/gui.js`)
+        - Desktop app / PWA
+        - Both
+    validations:
+      required: true
+
+  - type: input
+    id: environment
+    attributes:
+      label: OS, openvpn and runtime versions
+      placeholder: "Fedora 41, openvpn 2.6.12, bun 1.2.4"
+    validations:
+      required: true
+
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: What did you do, what did you expect, and what happened instead? If the GUI showed a red banner or the CLI a red ✖ line, paste that text.
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. ovpnc setup ...
+        2. ovpnc connect ...
+        3. ...
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant log lines (GUI → Settings → Logs)
+      description: Remove anything private. ovpnc never logs your VPN or root password.
+      render: text

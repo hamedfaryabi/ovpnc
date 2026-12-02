@@ -19,10 +19,11 @@ if [ -z "$RUNTIME" ]; then
 fi
 
 mkdir -p "$APP_DIR" \
-  "$ICONS/scalable/apps" "$ICONS/512x512/apps" "$ICONS/128x128/apps"
+  "$ICONS/scalable/apps" "$ICONS/512x512/apps" "$ICONS/192x192/apps" "$ICONS/128x128/apps"
 
 cp "$ROOT/assets/icon.svg"      "$ICONS/scalable/apps/ovpnc.svg"
 cp "$ROOT/assets/icon-512.png"  "$ICONS/512x512/apps/ovpnc.png"
+cp "$ROOT/assets/icon-192.png"  "$ICONS/192x192/apps/ovpnc.png"
 cp "$ROOT/assets/icon-128.png"  "$ICONS/128x128/apps/ovpnc.png"
 
 cat > "$APP_DIR/ovpnc.desktop" <<DESKTOP
@@ -41,7 +42,8 @@ StartupNotify=true
 DESKTOP
 
 chmod 644 "$APP_DIR/ovpnc.desktop" "$ICONS/scalable/apps/ovpnc.svg" \
-  "$ICONS/512x512/apps/ovpnc.png" "$ICONS/128x128/apps/ovpnc.png"
+  "$ICONS/512x512/apps/ovpnc.png" "$ICONS/192x192/apps/ovpnc.png" \
+  "$ICONS/128x128/apps/ovpnc.png"
 
 # Refresh desktop caches (best effort, per desktop environment).
 update-desktop-database "$APP_DIR" 2>/dev/null || true

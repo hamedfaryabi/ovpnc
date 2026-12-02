@@ -1,16 +1,40 @@
 {
   "name": "ovpnc",
-  "version": "1.1.0",
-  "description": "Fetch a dynamic OpenVPN config, pick the fastest server, and connect. CLI + GUI.",
+  "version": "1.2.0",
+  "description": "Pick the fastest server from your local .ovpn profiles and connect — CLI + local web app.",
   "type": "module",
+  "license": "MIT",
   "bin": {
     "ovpnc": "src/index.js"
   },
   "scripts": {
     "start": "bun src/index.js",
     "gui": "bun src/gui.js",
+    "test": "bash scripts/smoke-test.sh",
     "install-desktop": "bash scripts/install-desktop.sh"
   },
+  "files": [
+    "src",
+    "scripts",
+    "assets/icon.svg",
+    "assets/icon-128.png",
+    "assets/icon-192.png",
+    "assets/icon-512.png",
+    "assets/icon-maskable-512.png",
+    "README.md",
+    "LICENSE"
+  ],
+  "keywords": [
+    "openvpn",
+    "vpn",
+    "ovpn",
+    "tunnel",
+    "latency",
+    "cli",
+    "gui",
+    "pwa",
+    "split-tunneling"
+  ],
   "dependencies": {
     "prompts": "^2.4.2"
   },
