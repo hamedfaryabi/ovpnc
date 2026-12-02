@@ -3,9 +3,12 @@
  * ovpnc GUI — a tiny localhost web server that exposes every CLI ability
  * (setup, list, ping, connect, logs, disconnect) as a browser UI.
  *
- * Root privileges (needed for the tun interface) are requested through
- * `pkexec` so a normal desktop password dialog appears instead of a
- * terminal sudo prompt. Set OVPNC_USE_SUDO=1 to fall back to plain sudo.
+ * Root privileges (needed for the tun interface) are obtained in this order:
+ *   1. a login password the user entered once — kept in this process and, if
+ *      they ticked "remember", in the encrypted vault (`src/lib.js`)
+ *   2. passwordless sudo, when `sudo -n -v` already succeeds
+ *   3. `pkexec`, so a normal desktop password dialog appears
+ * Set OVPNC_USE_SUDO=1 to force plain sudo (terminal-only fallback).
  */
 import http from "node:http";
 import fs from "node:fs";
@@ -32,6 +35,13 @@ import {
   saveGoogleChecks,
   recordGoogleCheck,
   googleKey,
+  getLastChoice,
+  saveLastChoice,
+  loadRootPassword,
+  saveRootPassword,
+  forgetRootPassword,
+  verifyRootPassword,
+  sudoRequiresPassword,
 } from "./lib.js";
 
 const HELPER_PATH = fileURLToPath(new URL("./route-helper.js", import.meta.url));
@@ -65,6 +75,108 @@ function findOpenvpn() {
     }
   }
   return null;
+}
+
+/* ------------------------------------------------------------------ *
+ * Root elevation
+ * ------------------------------------------------------------------ */
+
+/** Password for this GUI session; null means "unknown". */
+let sessionRootPassword = null;
+let sessionRootLoaded = false;
+
+/** Cached password: this session first, then the on-disk vault. */
+function cachedRootPassword() {
+  if (!sessionRootLoaded) {
+    sessionRootLoaded = true;
+    sessionRootPassword = loadRootPassword();
+  }
+  return sessionRootPassword;
+}
+
+/** Keep a verified password in memory and, when asked, in the vault. */
+function rememberRootPassword(password, persist) {
+  sessionRootPassword = password;
+  sessionRootLoaded = true;
+  if (persist) {
+    try {
+      saveRootPassword(password);
+    } catch {
+      /* the vault is a convenience — never block connecting on it */
+    }
+  }
+}
+
+/** Drop the password from memory and from disk. */
+function forgetCachedRootPassword() {
+  sessionRootPassword = null;
+  sessionRootLoaded = true;
+  forgetRootPassword();
+}
+
+/**
+ * Spawn a root command in one of three modes:
+ *   "password" — `sudo -S`; the login password is written to stdin
+ *   "sudo"     — `sudo -n`; sudo already accepts us without a password
+ *   "pkexec"   — the desktop polkit dialog (nothing stored on disk)
+ * With OVPNC_USE_SUDO=1 the pkexec fallback becomes plain sudo instead.
+ */
+function rootSpawn(argv, { mode = "pkexec", password = null, stdout = "pipe", stderr = "pipe" } = {}) {
+  let cmd = "pkexec";
+  let args = argv;
+  let stdin = "ignore";
+  if (mode === "password") {
+    cmd = "sudo";
+    args = ["-S", "-p", "", ...argv];
+    stdin = "pipe";
+  } else if (mode === "sudo") {
+    cmd = "sudo";
+    args = ["-n", ...argv];
+  } else if (process.env.OVPNC_USE_SUDO === "1") {
+    cmd = "sudo"; // terminal fallback: sudo prompts on the inherited tty
+  }
+  const child = spawn(cmd, args, { stdio: [stdin, stdout, stderr] });
+  if (mode === "password" && child.stdin) {
+    child.stdin.on("error", () => {
+      /* sudo exited before reading — its stderr explains why */
+    });
+    child.stdin.end(`${password}\n`);
+  }
+  return { child, cmd };
+}
+
+/** Human label for log lines (never contains the password itself). */
+const ROOT_MODE_LABEL = {
+  password: "sudo + your saved login password",
+  sudo: "passwordless sudo",
+  pkexec: "the system password dialog (pkexec)",
+};
+
+/**
+ * Decide how to elevate for this connect. Resolves `{ mode, password }`, or
+ * `{ error, needsRootPassword }` when the user has to supply a password.
+ */
+async function resolveRootAuth(body = {}) {
+  if (body.method === "pkexec" || body.useSystemDialog === true) return { mode: "pkexec" };
+
+  const password = cachedRootPassword();
+  if (password) {
+    const check = await verifyRootPassword(password);
+    if (check.ok) return { mode: "password", password };
+    forgetCachedRootPassword();
+    return {
+      error: `${check.error} The saved root password was cleared — enter it again.`,
+      needsRootPassword: true,
+      reauth: true,
+    };
+  }
+
+  if (!(await sudoRequiresPassword())) return { mode: "sudo" };
+
+  return {
+    error: "Root password needed to start the tunnel.",
+    needsRootPassword: true,
+  };
 }
 
 /** Mutable state of the currently managed openvpn process. */
@@ -166,7 +278,7 @@ function scheduleGoogleCheck(host, port) {
   }, 2500);
 }
 
-function startOpenvpn(cfg, entry) {
+function startOpenvpn(cfg, entry, auth = { mode: "pkexec" }) {
   if (state.running) throw new Error("A connection is already active — disconnect first.");
   const openvpnPath = findOpenvpn();
   if (!openvpnPath) {
@@ -191,7 +303,6 @@ function startOpenvpn(cfg, entry) {
   state.startedAt = Date.now();
   state.google = null;
 
-  const launcher = process.env.OVPNC_USE_SUDO === "1" ? "sudo" : "pkexec";
   const args = [openvpnPath, "--config", configPath, "--auth-user-pass", authPath];
 
   // Traffic filter: in whitelist mode the default route must stay physical,
@@ -202,19 +313,23 @@ function startOpenvpn(cfg, entry) {
     args.push("--pull-filter", "ignore", "redirect-gateway");
   }
 
-  log(`Launching openvpn for ${entry.host}:${entry.port} (${entry.name}) via ${launcher} ...`);
-  if (filterActive) log(`Traffic filter: ${filter.mode} (${filter.rules.length} rule(s)) — a second root dialog may appear.`);
+  log(`Launching openvpn for ${entry.host}:${entry.port} (${entry.name}) via ${ROOT_MODE_LABEL[auth.mode] || auth.mode} ...`);
+  if (filterActive) log(`Traffic filter: ${filter.mode} (${filter.rules.length} rule(s)) — the helper elevates the same way.`);
 
-  const child = spawn(launcher, args, { stdio: ["ignore", "pipe", "pipe"] });
+  const { child } = rootSpawn(args, { mode: auth.mode, password: auth.password });
   state.proc = child;
   state.pid = child.pid;
+
+  // Remember the choice so a restart can offer it again (GUI + CLI).
+  saveLastChoice({ host: entry.host, port: entry.port, file: entry.file, name: entry.name });
 
   if (filterActive) {
     const rulesPath = path.join(state.tmpDir, "rules.json");
     fs.writeFileSync(rulesPath, JSON.stringify({ mode: filter.mode, rules: filter.rules }), { mode: 0o600 });
-    const helperChild = spawn(launcher, [process.execPath, HELPER_PATH, "run", "--mode", filter.mode, "--rules", rulesPath], {
-      stdio: ["ignore", "pipe", "pipe"],
-    });
+    const { child: helperChild } = rootSpawn(
+      [process.execPath, HELPER_PATH, "run", "--mode", filter.mode, "--rules", rulesPath],
+      { mode: auth.mode, password: auth.password }
+    );
     state.helper = helperChild;
     for (const stream of [helperChild.stdout, helperChild.stderr]) {
       if (!stream) continue;
@@ -249,20 +364,24 @@ function startOpenvpn(cfg, entry) {
     cleanup();
   });
 
-  return { ok: true };
+  return { ok: true, mode: auth.mode };
 }
 
+/** Stop openvpn + the route helper through whichever elevation is available. */
 function disconnect() {
   if (!state.running || !state.proc) return { ok: false, error: "not running" };
-  const useSudo = process.env.OVPNC_USE_SUDO === "1";
-  const launcher = useSudo ? "sudo" : "pkexec";
-  // Kill openvpn AND the route helper in one root dialog.
+  // Kill openvpn AND the route helper with a single elevation.
   const shellCmd = `pkill -f "openvpn --config ${state.tmpDir}/client.ovpn"; pkill -f "route-helper.js"; true`;
-  const args = useSudo
-    ? ["/bin/sh", "-c", shellCmd]
-    : ["--disable-internal-agent", "/bin/sh", "-c", shellCmd];
-  log("Stopping openvpn (root privileges required — another password dialog may appear)...");
-  const killer = spawn(launcher, args, { stdio: "ignore" });
+
+  const password = cachedRootPassword();
+  const mode = password ? "password" : "pkexec";
+  const argv =
+    mode === "pkexec" && process.env.OVPNC_USE_SUDO !== "1"
+      ? ["--disable-internal-agent", "/bin/sh", "-c", shellCmd]
+      : ["/bin/sh", "-c", shellCmd];
+
+  log(`Stopping openvpn via ${ROOT_MODE_LABEL[mode]} ...`);
+  const { child: killer } = rootSpawn(argv, { mode, password, stdout: "ignore", stderr: "ignore" });
   killer.on("error", (err) => log(`✖ Failed to stop openvpn: ${err.message}`));
   return { ok: true };
 }
@@ -328,6 +447,8 @@ const server = http.createServer(async (req, res) => {
     if (req.method === "GET" && p === "/api/state") {
       const cfg = loadAppConfig();
       const configured = Boolean(cfg && cfg.profilesDir && cfg.username && cfg.password);
+      // `cachedRootPassword()` decrypts the vault once and is memoized after.
+      const hasRootPasswordSaved = Boolean(cachedRootPassword());
       return send(200, {
         configured,
         config: cfg
@@ -335,7 +456,31 @@ const server = http.createServer(async (req, res) => {
           : null,
         conn: connectionSummary(),
         filter: cfg ? getFilterSettings(cfg) : { mode: "off", rules: [] },
+        lastChoice: getLastChoice(cfg),
+        auth: { hasSavedRootPassword: hasRootPasswordSaved },
       });
+    }
+
+    /* --- root password: verified once, then reused for connect/disconnect --- */
+    if (req.method === "GET" && p === "/api/root") {
+      return send(200, { hasSavedRootPassword: Boolean(cachedRootPassword()) });
+    }
+
+    if (req.method === "POST" && p === "/api/root") {
+      const body = await readBody(req);
+      const check = await verifyRootPassword(typeof body.password === "string" ? body.password : "");
+      if (!check.ok) return send(401, { error: check.error || "Root password rejected." });
+      const remember = body.remember !== false;
+      rememberRootPassword(body.password, remember);
+      // Never log the password itself — only how long it will be kept.
+      log(remember ? "Root password verified and saved for next time." : "Root password verified for this session only.");
+      return send(200, { ok: true, remembered: remember });
+    }
+
+    if (req.method === "POST" && p === "/api/root/forget") {
+      forgetCachedRootPassword();
+      log("Forgotten the saved root password.");
+      return send(200, { ok: true });
     }
 
     if (req.method === "GET" && p === "/api/filter") {
@@ -430,7 +575,24 @@ const server = http.createServer(async (req, res) => {
       if (!remotes.some((r) => r.host === body.host && r.port === Number(body.port))) {
         return send(400, { error: `${body.host}:${body.port} is not a remote of ${path.basename(body.file)}` });
       }
-      return send(200, startOpenvpn(cfg, body));
+
+      // Elevation: saved password → passwordless sudo → pkexec dialog.
+      const auth = await resolveRootAuth(body);
+      if (auth.error) {
+        return send(401, {
+          error: auth.error,
+          needsRootPassword: Boolean(auth.needsRootPassword),
+          reauth: Boolean(auth.reauth),
+        });
+      }
+
+      const entry = {
+        file: body.file,
+        name: body.name || path.basename(body.file),
+        host: body.host,
+        port: Number(body.port),
+      };
+      return send(200, startOpenvpn(cfg, entry, auth));
     }
 
     if (req.method === "POST" && p === "/api/disconnect") {
