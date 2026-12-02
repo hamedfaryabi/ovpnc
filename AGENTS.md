@@ -17,7 +17,7 @@ There are **two frontends over one shared library** — keep them in feature par
 | Layer | File | Role |
 |---|---|---|
 | Library | `src/lib.js` | config load/save, profile scan, remote parsing, config rewrite, TCP ping, temp dirs, filter rule parsing, Google exit/probe cache |
-| CLI | `src/index.js` | `setup`, `list`, `ping`, `connect [--server <host>] [--no-ping]`, `filter`, `google [--list\|--clear\|--server host:port]` |
+| CLI | `src/index.js` | `setup`, `list`, `ping`, `connect [--last] [--server <host>] [--no-ping]`, `root [status\|set\|forget]`, `filter`, `google [--list\|--clear\|--server host:port]` |
 | GUI | `src/gui.js` | localhost HTTP API + serves `src/gui/index.html`; same abilities as CLI |
 | Root helper | `src/route-helper.js` | DNS forwarder + ipset/iptables policy routing for the black/whitelist feature (run as root via sudo/pkexec) |
 | Assets / desktop | `assets/`, `scripts/install-desktop.sh` | logo (SVG/PNG), `.desktop` entry install |
@@ -28,6 +28,8 @@ There are **two frontends over one shared library** — keep them in feature par
 bun install                          # install deps (only `prompts`)
 bun src/index.js                     # CLI help
 bun src/index.js list|ping|connect   # CLI actions
+bun src/index.js connect --last      # reconnect to the remembered server
+bun src/index.js root set|status|forget   # optional saved sudo password
 bun src/index.js filter              # traffic filter status/management
 bun src/index.js google              # Google/exit-IP verdict for the live tunnel
 bun src/index.js google --list       # remembered per-server verdicts
@@ -51,10 +53,17 @@ Node 18+ works everywhere Bun does (`node src/gui.js`).
   orchestrate. Adding a feature = lib function → CLI command → GUI route + UI.
 - **Secrets**: never log passwords or auth-file contents. Auth files are written
   to a `/dev/shm` temp dir with mode `0600` and deleted on exit.
-- **Root access**: CLI uses `sudo`; GUI uses `pkexec` (polkit dialog).
-  Never replace this with embedded passwords or policy changes.
+- **Root access**: never embed a password in code and never touch sudoers or
+  polkit policy. Elevation order is: verified login password from the vault
+  (`sudo -S`) → passwordless sudo (`sudo -n`) → `pkexec` in the GUI / terminal
+  `sudo` in the CLI. The vault (`root.json`, mode 0600, AES-256-GCM with a key
+  derived from `/etc/machine-id` + username) is opt-in, must stay forgettable
+  from both frontends, and must never be logged or sent anywhere. Say plainly in
+  docs/UI that it is local obfuscation, not protection from code running as you.
 - Errors in the CLI: red `✖` via `fail()`. GUI API: JSON `{error}` with proper status.
 - Config file `~/.config/ovpnc/config.json` is user data — never commit, never print.
+  It also holds `lastChoice` (the remembered server); keep it written through
+  `saveLastChoice()` so CLI and GUI never diverge.
 
 ## Agent workflow rules
 

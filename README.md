@@ -184,14 +184,19 @@ tunnel if `*.google.com` is a rule.
 ovpnc list              # scan folder, print every server from every file
 ovpnc ping              # test TCP latency to every server found
 ovpnc connect           # ping all, pick from sorted list, connect
+ovpnc connect --last    # reconnect to the server you used last (no menu)
 ovpnc connect --server opnl.cdntak.com   # skip picking, use this host directly
 ovpnc connect --no-ping   # skip the latency test, just show the plain list
+ovpnc root set          # save your login password once — no sudo prompt
+ovpnc root status       # is a root password saved? does sudo still ask?
+ovpnc root forget       # delete the saved root password
 ```
 
 `connect` will:
 1. Scan the profiles folder and parse the `remote` lines of every `.ovpn`.
 2. Ping (TCP-connect) all servers concurrently and sort by latency.
-3. Show an arrow-key menu like `host:port  (23 ms)  — serverA.ovpn`.
+3. Show an arrow-key menu like `host:port  (23 ms)  — serverA.ovpn`, with the
+   server you used last moved to the top and marked `· last used`.
 4. Write a temporary config (single server only, relative file references
    like `ca`/`cert`/`key`/`tls-auth` rewritten to absolute paths) + temporary
    auth file into `/dev/shm` (RAM-backed) with `600` permissions.
@@ -199,8 +204,15 @@ ovpnc connect --no-ping   # skip the latency test, just show the plain list
    OpenVPN logs in your terminal.
 6. On exit (including Ctrl-C), delete the temporary files.
 
-You'll be asked for your **sudo password** separately — that's normal, since
-creating a `tun` interface requires root.
+Creating a `tun` interface needs root, so `sudo` runs openvpn. Run
+`ovpnc root set` once and the password is verified against `sudo` and stored
+(see [Saving the root password](#saving-the-root-password)) — `connect` then
+feeds it to `sudo -S` and never prompts again. Without it, sudo prompts in the
+terminal exactly as before.
+
+The server you connect to is remembered in `~/.config/ovpnc/config.json`
+(`lastChoice`), so after any restart both the CLI menu and the GUI offer it
+first. `ovpnc connect --last` skips the menu entirely.
 
 ## How the "ping" works
 
@@ -213,33 +225,79 @@ port/protocol you're about to actually use.
 ## Files
 
 - `src/lib.js` — folder scanning, remote parsing, latency testing, config
-  rewriting, app config load/save, traffic-filter rules, Google probes + cache.
-- `src/index.js` — CLI commands: `setup`, `list`, `ping`, `connect`, `filter`, `google`.
+  rewriting, app config load/save, last-choice memory, traffic-filter rules,
+  Google probes + cache, root-password vault, sudo helpers.
+- `src/index.js` — CLI commands: `setup`, `list`, `ping`, `connect`, `root`,
+  `filter`, `google`.
+- `~/.config/ovpnc/config.json` — your settings plus `lastChoice` (mode 0600).
+- `~/.config/ovpnc/root.json` — optional root-password vault (mode 0600,
+  AES-256-GCM encrypted with a key derived from this machine).
+- `~/.config/ovpnc/google-checks.json` — remembered Google verdicts.
+
+## Saving the root password
+
+`openvpn` must run as root to create the `tun` device. Instead of typing your
+password on every connect *and* every disconnect, ovpnc can remember it:
+
+```bash
+ovpnc root set       # asks once, verifies with `sudo -k -v`, then stores it
+ovpnc root status    # saved? does sudo still ask?
+ovpnc root forget    # delete it
+```
+
+How it is stored, honestly:
+
+- File `~/.config/ovpnc/root.json`, mode `0600` (only your user can read it).
+- AES-256-GCM with a 32-byte key derived by scrypt from a machine-bound secret
+  (`/etc/machine-id` + your username), so it is not lying around in plain text
+  in backups or dotfile syncs, and copying the file to another machine does
+  nothing.
+- **It is not protection against someone who can already run programs as your
+  user** — they can read the same machine-id and the ovpnc source. Treat it as
+  “kept out of plain sight”, not as a secret store. Only enable it on a machine
+  you trust; `ovpnc root forget` removes it.
+- The password is never logged and never sent anywhere. It only travels over
+  a pipe into `sudo -S` on this machine.
+
+Prefer to store nothing? Simply never run `ovpnc root set` (CLI) and pick
+**Use the system password dialog instead** in the GUI — that keeps the polkit
+(`pkexec`) dialog as before.
 
 ## GUI
 
-Everything the CLI can do is also available in a simple web GUI:
+Everything the CLI can do is also available in a web GUI with a mobile-style
+"midnight aurora" look: a glass app card on a drifting dark gradient, one big
+power orb that breathes while connected, and glass sheets for everything else.
 
 ```bash
 bun src/gui.js        # or: node src/gui.js
 ```
 
 This starts a tiny server on `http://127.0.0.1:7877` (localhost only) and opens
-your browser with a mobile-style UI:
+your browser:
 
-- **Big Connect button** — connects to the fastest pinged server; while running
-  it becomes Cancel/Disconnect. Connection state is shown in the header pill.
-- **Servers** — opens a bottom-sheet modal with every config's servers: tap to
-  connect, with **Rescan** and **Ping all** buttons in the sheet (sorted
-  fastest-first after pinging). Each name carries a **Google badge** filled by an
-  automatic check a few seconds after connecting (see above); the sheet's
-  **Forget** button drops all remembered verdicts.
-- **Settings** — bottom-sheet modal with two tabs: **Setup** (profiles folder,
-  username, password) and **Logs** (live OpenVPN output, auto-follow, clear).
+- **Power orb** — connect with one tap. It targets the server you used last (or
+  the fastest one) and turns into **Disconnect** with a glowing ring while the
+  tunnel is up; a spinner and an amber pulse while connecting.
+- **Server card** — always shows the current target (`Last used server`,
+  `Suggested server` or `Connected to`) with the profile name and latency.
+- **Stat tiles** — live uptime and the Google verdict while connected; profile
+  count, server count and “last used” age when idle.
+- **Servers** — a sheet with every server: tap to connect, plus **Rescan** and
+  **Ping all** (fastest first). The row you used last is highlighted and tagged
+  `LAST`, and each row carries its **Google badge**.
+- **Settings** — a sheet with **Setup** (profiles folder, username, password),
+  **Security** (root-password state and forget), **Filter** (black/whitelist
+  rules) and **Logs** (live OpenVPN output, auto-follow, clear).
+- **Unlock sheet** — when root is needed and no password is saved yet, a small
+  lock sheet asks for your computer password once, with a *Remember on this
+  computer* switch. It writes the same vault as `ovpnc root set`, so entering it
+  in the GUI also makes the CLI prompt-free (and the other way round).
 
-Instead of terminal `sudo`, the GUI asks for root through `pkexec`, so a normal
-desktop password dialog appears when connecting (and again when disconnecting).
-Set `OVPNC_USE_SUDO=1` to fall back to plain sudo, `OVPNC_PORT` to change the port.
+Elevation order in the GUI: saved root password (`sudo -S`) → passwordless sudo
+(`sudo -n`) → the polkit dialog (`pkexec`). Choose **Use the system password
+dialog instead** in the unlock sheet to stay on polkit and store nothing.
+Set `OVPNC_USE_SUDO=1` to force plain sudo, `OVPNC_PORT` to change the port.
 
 ### Installable PWA
 
