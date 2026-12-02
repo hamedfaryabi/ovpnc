@@ -22,6 +22,14 @@ import {
   recordGoogleCheck,
   googleKey,
   GOOGLE_CACHE_TTL_MS,
+  getLastChoice,
+  saveLastChoice,
+  loadRootPassword,
+  saveRootPassword,
+  forgetRootPassword,
+  verifyRootPassword,
+  sudoRequiresPassword,
+  ROOT_VAULT_FILE,
 } from "./lib.js";
 import { fileURLToPath } from "node:url";
 
@@ -140,8 +148,10 @@ async function cmdPing() {
 async function cmdConnect(args) {
   const cfg = await requireAppConfig();
   const noPing = args.includes("--no-ping");
+  const useLast = args.includes("--last");
   const serverArgIdx = args.indexOf("--server");
   const forcedHost = serverArgIdx !== -1 ? args[serverArgIdx + 1] : null;
+  const last = getLastChoice(cfg);
 
   const all = await collectEntries(cfg);
 
@@ -149,6 +159,14 @@ async function cmdConnect(args) {
   if (forcedHost) {
     entries = all.filter((e) => e.host === forcedHost);
     if (entries.length === 0) fail(`--server ${forcedHost} not found in any .ovpn file in ${cfg.profilesDir}.`);
+  }
+
+  // --last: reconnect to the remembered server without showing the menu.
+  if (useLast && !forcedHost) {
+    if (!last) fail("No remembered server yet — connect once first.");
+    const match = entries.find((e) => e.host === last.host && e.port === last.port);
+    if (!match) fail(`${last.host}:${last.port} (last used) is no longer in ${cfg.profilesDir}.`);
+    entries = [match];
   }
 
   let chosen;
@@ -177,6 +195,12 @@ async function cmdConnect(args) {
       });
     }
 
+    // Pressing Enter reconnects to where you left off: last choice first.
+    if (last) {
+      const i = ordered.findIndex((e) => e.host === last.host && e.port === last.port);
+      if (i > 0) ordered = [ordered[i], ...ordered.slice(0, i), ...ordered.slice(i + 1)];
+    }
+
     const choice = await prompts({
       type: "select",
       name: "server",
@@ -185,7 +209,8 @@ async function cmdConnect(args) {
         const key = `${e.host}:${e.port}`;
         const lat = latencyByHost.get(key);
         const latStr = lat ? `  (${fmtMs(lat)})` : "";
-        return { title: `${key}${latStr}  — ${e.name}`, value: e };
+        const mark = last && e.host === last.host && e.port === last.port ? "  · last used" : "";
+        return { title: `${key}${latStr}  — ${e.name}${mark}`, value: e };
       }),
     });
 
@@ -223,12 +248,29 @@ async function cmdConnect(args) {
     openvpnArgs.push("--pull-filter", "ignore", "redirect-gateway");
   }
 
-  console.log(`\nConnecting to ${chosen.host}:${chosen.port} using ${chosen.name} ...`);
-  console.log("(You'll likely be asked for your sudo password next — that's separate from the VPN password.)\n");
+  // Remember the pick so both frontends can offer it again after a restart.
+  saveLastChoice(chosen);
 
-  const child = spawn("sudo", openvpnArgs, {
-    stdio: "inherit",
-  });
+  const rootPassword = loadRootPassword();
+  console.log(`\nConnecting to ${chosen.host}:${chosen.port} using ${chosen.name} ...`);
+  if (rootPassword) {
+    console.log("Using the saved root password — no sudo prompt this time.\n");
+  } else {
+    console.log("(You'll likely be asked for your sudo password next — that's separate from the VPN password.)");
+    console.log("Tip: `ovpnc root set` stores it once so you are not asked again.\n");
+  }
+
+  // With a saved password, feed it to `sudo -S` on stdin; otherwise let the
+  // terminal prompt for it the traditional way.
+  const child = rootPassword
+    ? spawn("sudo", ["-S", "-p", "", ...openvpnArgs], { stdio: ["pipe", "inherit", "inherit"] })
+    : spawn("sudo", openvpnArgs, { stdio: "inherit" });
+  if (rootPassword && child.stdin) {
+    child.stdin.on("error", () => {
+      /* sudo exited before reading — its output says why */
+    });
+    child.stdin.end(`${rootPassword}\n`);
+  }
 
   if (filter.active) startRouteHelper(filter, tmpDir);
 
@@ -310,6 +352,53 @@ async function cmdGoogle(args) {
   } else {
     console.log("Tip: add --server <host:port> to remember this result for the GUI badge.");
   }
+}
+
+/**
+ * `ovpnc root` — manage the root password used for `sudo`.
+ *
+ * `set` verifies the password against sudo (`-k -v`) before storing it, so an
+ * unusable password never ends up in the vault. It is encrypted with a key
+ * bound to this machine and saved with mode 0600.
+ */
+async function cmdRoot(args) {
+  const [sub] = args;
+
+  if (!sub || sub === "status") {
+    const saved = loadRootPassword();
+    const needsPassword = await sudoRequiresPassword();
+    console.log(`Saved root password: ${saved ? "yes — used automatically" : "no"}`);
+    if (saved) console.log(`  vault: ${ROOT_VAULT_FILE} (0600, encrypted for this machine)`);
+    console.log(`sudo can run without a password right now: ${needsPassword ? "no" : "yes"}`);
+    console.log("\n  ovpnc root set      Verify and save your login password (asks once)")
+    console.log("  ovpnc root forget   Delete the saved password");
+    console.log("  ovpnc root status   Show this summary");
+    return;
+  }
+
+  if (sub === "set") {
+    const { password } = await prompts({
+      type: "password",
+      name: "password",
+      message: "Computer login password (for sudo; saved 0600, encrypted for this machine)",
+    });
+    if (!password) fail("Cancelled — nothing saved.");
+    console.log("Checking the password with sudo…");
+    const check = await verifyRootPassword(password);
+    if (!check.ok) fail(`sudo rejected that password: ${check.error}`);
+    saveRootPassword(password);
+    console.log("\x1b[32m✔ Root password verified and saved — connect won't ask again.\x1b[0m");
+    console.log("Forget it any time with `ovpnc root forget`.");
+    return;
+  }
+
+  if (sub === "forget") {
+    forgetRootPassword();
+    console.log("\x1b[32m✔ Forgot the saved root password.\x1b[0m");
+    return;
+  }
+
+  fail(`Unknown root command "${sub}". Use: status, set, forget`);
 }
 
 async function cmdFilter(args) {
@@ -397,6 +486,9 @@ async function main() {
     case "connect":
       await cmdConnect(args);
       break;
+    case "root":
+      await cmdRoot(args);
+      break;
     case "filter":
       await cmdFilter(args);
       break;
@@ -413,8 +505,12 @@ Usage:
   ovpnc list              Scan the folder and list all servers from every .ovpn file
   ovpnc ping              Test TCP latency to every server found
   ovpnc connect           Ping all servers, pick one from the sorted list, and connect
+  ovpnc connect --last    Reconnect to the server you used last (no menu)
   ovpnc connect --server <host>   Skip selection, connect to a specific host
   ovpnc connect --no-ping         Skip the latency test before selecting
+  ovpnc root              Show the saved root password status
+  ovpnc root set          Save your login password once (no sudo prompt on connect)
+  ovpnc root forget       Delete the saved root password
   ovpnc filter            Show traffic filter (blacklist/whitelist) status
   ovpnc filter mode off|blacklist|whitelist
   ovpnc filter add <rule>…    e.g. *.ir  *.google.com  *.*:3000  yahoo.com
