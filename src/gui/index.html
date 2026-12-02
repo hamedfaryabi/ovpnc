@@ -71,7 +71,8 @@ body::before{
 /* ---------- header ---------- */
 header{display:flex;align-items:center;gap:11px;padding:18px 20px 8px;flex:none}
 .brand{display:flex;align-items:center;gap:10px;min-width:0}
-.brand img{width:34px;height:34px;filter:drop-shadow(0 4px 12px rgba(46,230,197,.4))}
+.brand .mark{flex:none;width:25px;height:25px;display:grid;place-items:center;color:var(--ink)}
+.brand .mark svg{width:100%;height:100%;display:block}
 .brand b{display:block;font-size:16.5px;font-weight:750;letter-spacing:.4px;line-height:1.15}
 .brand span{display:block;font-size:9.5px;letter-spacing:1.7px;text-transform:uppercase;color:var(--dim)}
 .pill{margin-left:auto;display:flex;align-items:center;gap:7px;padding:6px 13px;border-radius:999px;
@@ -362,7 +363,9 @@ main::-webkit-scrollbar{width:0;height:0}
 <div id="app" data-state="idle">
   <header>
     <div class="brand">
-      <img src="/icon.svg" alt="">
+      <span class="mark" aria-hidden="true"><svg viewBox="0 0 48 48" fill="none" stroke="currentColor"
+        stroke-width="4.4" stroke-linecap="round"><path d="M24 6.8v14"/><path
+        d="M18.42 14.54a13.2 13.2 0 1 0 11.16 0"/></svg></span>
       <div><b>ovpnc</b><span>the quiet route</span></div>
     </div>
     <div class="pill" title="Connection state">
@@ -880,7 +883,7 @@ function renderConn(c) {
     const t = targetEntry();
     if (t && lastChoice && t.host === lastChoice.host && t.port === lastChoice.port) {
       title.textContent = "Ready when you are";
-      sub.innerHTML = `Reconnect to <b>${esc(t.host)}:${esc(t.port)}</b>, or choose another server.`;
+      sub.innerHTML = `Tap the orb to reconnect to <b>${esc(t.host)}:${esc(t.port)}</b>.`;
     } else if (t) {
       title.textContent = "Ready when you are";
       sub.innerHTML = `Fastest right now: <b>${esc(t.host)}:${esc(t.port)}</b>`;
