@@ -4,7 +4,7 @@ import os from "node:os";
 import net from "node:net";
 import https from "node:https";
 import crypto from "node:crypto";
-import { spawn } from "node:child_process";
+import { spawn, execFileSync } from "node:child_process";
 
 /**
  * Config lives in ~/.config/ovpnc. OVPNC_CONFIG_DIR overrides it (tests,
@@ -586,6 +586,77 @@ export function isLastChoice(entry, last = null) {
   const l = last === null ? getLastChoice() : last;
   return Boolean(l && entry && entry.host === l.host && Number(entry.port) === l.port);
 }
+
+/* ------------------------------------------------------------------ *
+ * Network diagnostics
+ * ------------------------------------------------------------------ */
+
+/** Names of NetworkManager connections that are currently active. */
+export function activeNmConnections() {
+  try {
+    const out = execFileSync("nmcli", ["-t", "-f", "NAME,TYPE", "connection", "show", "--active"], {
+      encoding: "utf8",
+      timeout: 2000,
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+    return out
+      .split("\n")
+      .map((line) => line.split(":"))
+      .filter((pair) => pair.length >= 2)
+      .map(([name, type]) => ({ name, type }));
+  } catch {
+    return []; // nmcli missing or the bus is unreachable
+  }
+}
+
+/**
+ * Default routes that point at a tunnel device (tun/tap/ppp/wg).
+ *
+ * One entry means a VPN is already carrying all traffic. Starting ovpnc on top
+ * of that builds a tunnel inside a tunnel: double encryption, double round
+ * trips and stacked MTUs — the usual reason a VPN "feels slow" or video stops
+ * loading while simple pages still work. Both frontends warn about this.
+ */
+export function listActiveVpns() {
+  let out = "";
+  try {
+    out = execFileSync("ip", ["route", "show", "default"], {
+      encoding: "utf8",
+      timeout: 2000,
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+  } catch {
+    return []; // no `ip` binary or no permission — stay quiet
+  }
+
+  const vpnNames = activeNmConnections()
+    .filter((c) => c.type === "vpn")
+    .map((c) => c.name);
+
+  const found = new Map();
+  for (const line of out.split("\n")) {
+    const dev = line.match(/\bdev\s+(\S+)/)?.[1];
+    if (!dev || !/^(tun|tap|ppp|wg|vpn|utun)\d*/i.test(dev)) continue;
+    if (found.has(dev)) continue;
+    found.set(dev, {
+      dev,
+      via: line.match(/\bvia\s+(\S+)/)?.[1] || null,
+      metric: Number(line.match(/\bmetric\s+(\d+)/)?.[1] || 0),
+      // nmcli reports a VPN on its underlying device, so we cannot map
+      // device → name; if exactly one VPN is up, that is the one.
+      name: vpnNames.length === 1 ? vpnNames[0] : null,
+    });
+  }
+  return [...found.values()];
+}
+
+/** Human sentence for a list from `listActiveVpns()`, or null when empty. */
+export function describeActiveVpns(vpns = listActiveVpns()) {
+  if (!vpns.length) return null;
+  const label = vpns.map((v) => (v.name ? `${v.name} (${v.dev})` : v.dev)).join(", ");
+  return `Another VPN is already routing your traffic: ${label}. Two tunnels at once is slow and can break video — disconnect it if this feels slow.`;
+}
+
 
 /* ------------------------------------------------------------------ *
  * Root password vault

@@ -330,6 +330,9 @@ main::-webkit-scrollbar{width:0;height:0}
 .err-banner .et{flex:1;min-width:0;word-break:break-word}
 .err-banner .x{flex:none;width:22px;height:22px;font-size:9px;background:transparent;border:none}
 .err-banner .x:hover{background:rgba(255,255,255,.12)}
+.err-banner.warn{background:linear-gradient(180deg,rgba(255,184,77,.15),rgba(255,184,77,.05));
+  border-color:rgba(255,184,77,.45);color:#ffe6c2}
+.err-banner.warn .ei{background:rgba(255,184,77,.92);color:#2a1a00}
 
 /* ---------- footer ---------- */
 .appfoot{margin-top:auto;padding-top:12px;display:flex;align-items:center;justify-content:center;gap:8px;
@@ -395,6 +398,12 @@ main::-webkit-scrollbar{width:0;height:0}
       <span class="ei" aria-hidden="true">!</span>
       <span class="et" id="err-text"></span>
       <button class="x" id="err-dismiss" type="button" aria-label="Dismiss">✕</button>
+    </div>
+
+    <div class="err-banner warn" id="warn-banner" hidden role="status">
+      <span class="ei" aria-hidden="true">!</span>
+      <span class="et" id="warn-text"></span>
+      <button class="x" id="warn-dismiss" type="button" aria-label="Dismiss">✕</button>
     </div>
 
     <button id="servercard" class="card target" type="button">
@@ -643,6 +652,7 @@ let followLog = true;
 let toastTimer = null;
 let dismissedError = null;   // error text the user closed, so it stays closed
 let lastShownError = null;   // last error we toasted, to avoid repeats
+let dismissedWarning = null; // same, for the "another VPN is active" advisory
 let serverOutdated = false;  // page is newer than the running GUI server
 
 /* ---------- google badges ---------- */
@@ -921,6 +931,16 @@ function renderConn(c) {
   } else {
     banner.hidden = true;
   }
+
+  // Advisory: another VPN already owns the default route (tunnel-in-tunnel).
+  const warn = conn && conn.warning ? conn.warning : null;
+  const warnBox = $("warn-banner");
+  if (warn && warn !== dismissedWarning) {
+    warnBox.hidden = false;
+    $("warn-text").textContent = warn;
+  } else {
+    warnBox.hidden = true;
+  }
 }
 
 function renderSecurity() {
@@ -1074,6 +1094,7 @@ function openUnlock({ reauth = false, message = "", forConnect = false } = {}) {
 async function doConnect(target, opts = {}) {
   dismissedError = null;
   lastShownError = null;
+  dismissedWarning = null;
   const body = {
     host: target.host,
     port: Number(target.port),
@@ -1207,6 +1228,10 @@ $("btn-settings").addEventListener("click", () => {
 $("err-dismiss").addEventListener("click", () => {
   dismissedError = (conn && conn.lastError) || null;
   $("err-banner").hidden = true;
+});
+$("warn-dismiss").addEventListener("click", () => {
+  dismissedWarning = (conn && conn.warning) || null;
+  $("warn-banner").hidden = true;
 });
 /* ---------- setup ---------- */
 async function loadState() {

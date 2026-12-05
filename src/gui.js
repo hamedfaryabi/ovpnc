@@ -42,6 +42,7 @@ import {
   forgetRootPassword,
   verifyRootPassword,
   sudoRequiresPassword,
+  describeActiveVpns,
 } from "./lib.js";
 
 const HELPER_PATH = fileURLToPath(new URL("./route-helper.js", import.meta.url));
@@ -197,6 +198,8 @@ const state = {
   googleChecking: false,
   // Why the last attempt ended without a tunnel (shown in the UI), null when clean.
   lastError: null,
+  // Advisory shown in the UI: another VPN already owns the default route.
+  warning: null,
   cancelling: false,
   logs: [],
 };
@@ -221,6 +224,7 @@ function connectionSummary() {
     google: state.google,
     googleChecking: state.googleChecking,
     lastError: state.lastError,
+    warning: state.warning,
   };
 }
 
@@ -316,6 +320,11 @@ function startOpenvpn(cfg, entry, auth = { mode: "pkexec" }) {
   state.google = null;
   state.lastError = null;
   state.cancelling = false;
+
+  // Warn loudly when another VPN already owns the default route: this tunnel
+  // would then run *inside* it (slow, stacked MTUs, broken video).
+  state.warning = describeActiveVpns();
+  if (state.warning) log(`⚠ ${state.warning}`);
 
   const args = [openvpnPath, "--config", configPath, "--auth-user-pass", authPath];
 
@@ -483,6 +492,8 @@ const server = http.createServer(async (req, res) => {
       const configured = Boolean(cfg && cfg.profilesDir && cfg.username && cfg.password);
       // `cachedRootPassword()` decrypts the vault once and is memoized after.
       const hasRootPasswordSaved = Boolean(cachedRootPassword());
+      // Live check: is another VPN already carrying the traffic? (cheap, once per load)
+      state.warning = describeActiveVpns();
       return send(200, {
         configured,
         config: cfg

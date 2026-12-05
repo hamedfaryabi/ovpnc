@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import fs from "node:fs";
 import path from "node:path";
-import { spawn } from "node:child_process";
+import { spawn, execFileSync } from "node:child_process";
 import prompts from "prompts";
 
 import {
@@ -30,6 +30,9 @@ import {
   verifyRootPassword,
   sudoRequiresPassword,
   ROOT_VAULT_FILE,
+  describeActiveVpns,
+  listActiveVpns,
+  activeNmConnections,
 } from "./lib.js";
 import { fileURLToPath } from "node:url";
 
@@ -285,6 +288,10 @@ async function cmdConnect(args) {
     openvpnArgs.push("--pull-filter", "ignore", "redirect-gateway");
   }
 
+  // A second VPN layered under this one is the usual cause of "slow".
+  const vpnWarning = describeActiveVpns();
+  if (vpnWarning) console.log(`\x1b[33m⚠ ${vpnWarning}\x1b[0m\n`);
+
   // Remember the pick so both frontends can offer it again after a restart.
   saveLastChoice(chosen);
 
@@ -438,6 +445,98 @@ async function cmdRoot(args) {
   fail(`Unknown root command "${sub}". Use: status, set, forget`);
 }
 
+/**
+ * `ovpnc doctor` — one-shot, read-only report for "my VPN is slow".
+ * Never runs sudo, openvpn or changes any state.
+ */
+async function cmdDoctor() {
+  const cfg = loadAppConfig();
+  const say = (k, v) => console.log(`  ${k.padEnd(13)} ${v}`);
+  const warn = (s) => `\x1b[33m${s}\x1b[0m`;
+  const bad = (s) => `\x1b[31m${s}\x1b[0m`;
+
+  console.log("ovpnc doctor — read-only, nothing is changed\n");
+
+  const openvpn = ["/usr/sbin/openvpn", "/usr/bin/openvpn", "/usr/local/sbin/openvpn"].find((p) => {
+    try {
+      return fs.statSync(p).isFile();
+    } catch {
+      return false;
+    }
+  });
+  let version = "";
+  if (openvpn) {
+    try {
+      version = execFileSync(openvpn, ["--version"], { encoding: "utf8", timeout: 3000 })
+        .split("\n")[0]
+        .match(/OpenVPN (\S+)/)?.[1] || "?";
+    } catch {
+      version = "?";
+    }
+  }
+  say("openvpn", openvpn ? `${openvpn} (${version})` : bad("not found — install openvpn"));
+  say("runtime", process.version);
+
+  if (!cfg) {
+    say("config", bad("missing — run `ovpnc setup`"));
+  } else {
+    say("profiles", cfg.profilesDir);
+    say("account", cfg.username);
+    const filter = getFilterSettings(cfg);
+    say(
+      "filter",
+      filter.mode === "off"
+        ? "off (no DNS/routing changes)"
+        : warn(`${filter.mode}, ${filter.rules.length} rule(s) — DNS is redirected to 127.0.0.1:53 while connected`)
+    );
+    say("root pw", loadRootPassword() ? "saved" : "not saved");
+    const last = getLastChoice(cfg);
+    say("last server", last ? `${last.host}:${last.port}` : "—");
+    try {
+      const entries = await collectEntries(cfg);
+      say("servers", `${entries.length} in ${new Set(entries.map((e) => e.file)).size} profile(s)`);
+    } catch (err) {
+      say("servers", warn(err.message));
+    }
+  }
+
+  // --- network ---------------------------------------------------------
+  let routes = "";
+  try {
+    routes = execFileSync("ip", ["route", "show", "default"], { encoding: "utf8", timeout: 2000 });
+  } catch {
+    /* ip missing */
+  }
+  const defaultRoutes = routes.trim()
+    ? routes.trim().split("\n").map((l) => l.replace(/\s+/g, " ").trim())
+    : ["(none)"];
+  say("default", defaultRoutes[0]);
+  for (const extra of defaultRoutes.slice(1)) say("", extra);
+
+  const vpns = listActiveVpns();
+  say("other VPNs", vpns.length ? warn(describeActiveVpns(vpns)) : "none");
+  const nmVpns = activeNmConnections().filter((c) => c.type === "vpn").map((c) => c.name);
+  if (nmVpns.length) say("nm vpn", nmVpns.join(", "));
+
+  let dns = "";
+  try {
+    dns = fs
+      .readFileSync("/etc/resolv.conf", "utf8")
+      .split("\n")
+      .filter((l) => /^nameserver\s/.test(l))
+      .map((l) => l.replace(/^nameserver\s+/, "").trim())
+      .join(", ");
+  } catch {
+    /* ignore */
+  }
+  say("dns", dns || "unknown");
+
+  console.log("\n  If the VPN feels slow but disconnecting it is fast:");
+  console.log("   · another VPN is active  → disconnect it; two tunnels means double encryption");
+  console.log("   · filter mode is on      → try `ovpnc filter mode off` (it redirects DNS)");
+  console.log("   · the .ovpn has a large MTU → add `mssfix 1400` (or `tun-mtu 1400`) to the profile");
+}
+
 async function cmdFilter(args) {
   const [sub, ...rest] = args;
   const current = getFilterSettings(loadAppConfig());
@@ -526,6 +625,9 @@ async function main() {
     case "root":
       await cmdRoot(args);
       break;
+    case "doctor":
+      await cmdDoctor();
+      break;
     case "filter":
       await cmdFilter(args);
       break;
@@ -548,6 +650,7 @@ Usage:
   ovpnc root              Show the saved root password status
   ovpnc root set          Save your login password once (no sudo prompt on connect)
   ovpnc root forget       Delete the saved root password
+  ovpnc doctor            Diagnose a slow connection (read-only: VPNs, DNS, filter)
   ovpnc filter            Show traffic filter (blacklist/whitelist) status
   ovpnc filter mode off|blacklist|whitelist
   ovpnc filter add <rule>…    e.g. *.ir  *.google.com  *.*:3000  yahoo.com
