@@ -30,6 +30,7 @@ bun src/index.js                     # CLI help
 bun src/index.js list|ping|connect   # CLI actions
 bun src/index.js connect --last      # reconnect to the remembered server
 bun src/index.js root set|status|forget   # optional saved sudo password
+bun src/index.js doctor              # read-only diagnosis (VPNs, DNS, filter)
 bun src/index.js filter              # traffic filter status/management
 bun src/index.js google              # Google/exit-IP verdict for the live tunnel
 bun src/index.js google --list       # remembered per-server verdicts

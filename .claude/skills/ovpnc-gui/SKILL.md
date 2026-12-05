@@ -31,7 +31,7 @@ description: How the ovpnc GUI works and how to add a feature end-to-end (shared
 
 | Route | Method | Purpose |
 |---|---|---|
-| `/api/state` | GET | configured? + config summary + connection summary + `lastChoice` + `auth.hasSavedRootPassword` |
+| `/api/state` | GET | configured? + config summary + connection summary + `lastChoice` + `auth.hasSavedRootPassword` + `conn.warning` (another VPN is up) |
 | `/api/config` | POST | save setup (empty password = keep saved one) |
 | `/api/profiles` | GET | scan profiles folder → entries + skipped warnings |
 | `/api/ping` | POST | TCP-ping unique servers, sorted fastest first |
@@ -77,6 +77,11 @@ description: How the ovpnc GUI works and how to add a feature end-to-end (shared
 - **Last choice**: `startOpenvpn` calls `saveLastChoice()`, `/api/state` returns it,
   and the UI targets it before falling back to the fastest server. Keep the
   `last` chip in the server list and the card eyebrow in sync with it.
+- **Double-VPN warning**: `describeActiveVpns()` (in `lib.js`) reports default
+  routes that point at tun/tap/ppp devices. `startOpenvpn` and `/api/state` set
+  `state.warning`; the UI shows it as an amber banner and `ovpnc doctor` prints
+  it. This is the #1 cause of "the VPN is slow" reports — never let it become a
+  silent condition.
 - **Unlock sheet**: `/api/connect` answers 401 with `needsRootPassword`; the UI
   stores the target in `pending`, opens `#modal-unlock`, posts `/api/root`, then
   retries the same target. `reauth: true` means the stored password was rejected

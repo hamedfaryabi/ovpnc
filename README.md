@@ -237,6 +237,7 @@ ovpnc connect --no-ping   # skip the latency test, just show the plain list
 ovpnc root set          # save your login password once — no sudo prompt
 ovpnc root status       # is a root password saved? does sudo still ask?
 ovpnc root forget       # delete the saved root password
+ovpnc doctor            # read-only diagnosis: other VPNs, DNS, filter, routes
 ```
 
 `connect` will:
@@ -268,6 +269,58 @@ anyway. Instead, `ovpnc` opens a TCP connection to each server's actual
 OpenVPN port (e.g. `opde.cdntak.com:110`) and times how long the handshake
 takes. This is arguably more useful than ICMP since it tests the exact
 port/protocol you're about to actually use.
+
+## Troubleshooting a slow connection
+
+`ovpnc doctor` prints a read-only snapshot — openvpn version, filter mode, DNS,
+default routes and any other active VPN. It never changes anything:
+
+```bash
+ovpnc doctor
+```
+
+Three things account for almost every "the VPN feels slow" report.
+
+### 1. Another VPN is already connected
+
+If a default route already points at a `tun`/`ppp` device (a NetworkManager
+VPN, a corporate VPN, another client), ovpnc's tunnel is built **inside** it:
+double encryption, double round trips, stacked MTUs. Light pages still load,
+video stalls. Both frontends now show an amber warning, and `ovpnc doctor`
+names the tunnel.
+
+```bash
+nmcli connection show --active     # is another VPN up?
+nmcli connection down <name>       # drop it, then reconnect ovpnc
+```
+
+### 2. The traffic filter is on
+
+`blacklist` / `whitelist` take over `/etc/resolv.conf` and run a small DNS
+forwarder on `127.0.0.1:53` — that is how domain rules get resolved. If you do
+not need split tunneling, turn it off and compare:
+
+```bash
+ovpnc filter mode off
+```
+
+(If a previous run was killed mid-flight, `ovpnc filter cleanup` restores DNS
+and routing.)
+
+### 3. MTU
+
+A tunnel cannot carry 1500-byte packets. If the profile inherits 1500, the large
+ones are dropped and TCP stalls — pages half-load, video never starts. Add two
+lines to the offending `.ovpn`:
+
+```
+mssfix 1400
+tun-mtu 1400
+```
+
+Prefer the provider's **UDP** endpoint over TCP when you have the choice: a TCP
+tunnel inside TCP doubles retransmissions and is the most common reason a
+working VPN still feels slow.
 
 ## Files
 
